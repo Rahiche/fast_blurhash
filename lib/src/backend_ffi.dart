@@ -18,12 +18,13 @@ Uint8List decodeRgbaBackend(
   String blurhashString,
   int width,
   int height,
-  double punch,
-) {
+  double punch, [
+  int mode = native.fbhModeSimdRemez,
+]) {
   final hashBytes = _encodeAsciiHash(blurhashString);
   final out = Uint8List(width * height * 4);
 
-  final status = native.fbhDecodeRgba(
+  final status = native.fbhDecodeRgbaMode(
     hashBytes.address,
     hashBytes.length,
     width,
@@ -31,6 +32,7 @@ Uint8List decodeRgbaBackend(
     punch,
     out.address,
     out.length,
+    mode,
   );
   _checkDecodeStatus(status, blurhashString);
   return out;
@@ -41,12 +43,13 @@ Uint8List decodeBmpBackend(
   String blurhashString,
   int width,
   int height,
-  double punch,
-) {
+  double punch, [
+  int mode = native.fbhModeSimdRemez,
+]) {
   final hashBytes = _encodeAsciiHash(blurhashString);
   final out = Uint8List(bmpByteLength(width, height));
 
-  final status = native.fbhDecodeBmp(
+  final status = native.fbhDecodeBmpMode(
     hashBytes.address,
     hashBytes.length,
     width,
@@ -54,6 +57,7 @@ Uint8List decodeBmpBackend(
     punch,
     out.address,
     out.length,
+    mode,
   );
   _checkDecodeStatus(status, blurhashString);
   return out;

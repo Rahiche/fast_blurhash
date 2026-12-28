@@ -86,6 +86,79 @@ void main() {
         expect(rgba.length, equals(600 * 8 * 4));
       },
     );
+
+    test('all BlurhashDecodeMode variants match expectations (RGBA & BMP)', () {
+      for (final hash in _sampleHashes) {
+        for (final (w, h) in [(17, 13), (64, 64), (128, 128)]) {
+          final stdRgba = decodeBlurhashRgba(
+            blurhashString: hash,
+            width: w,
+            height: h,
+            enableCache: false,
+            mode: BlurhashDecodeMode.standard,
+          );
+          final exactRgba = decodeBlurhashRgba(
+            blurhashString: hash,
+            width: w,
+            height: h,
+            enableCache: false,
+            mode: BlurhashDecodeMode.exact,
+          );
+          final nyqRgba = decodeBlurhashRgba(
+            blurhashString: hash,
+            width: w,
+            height: h,
+            enableCache: false,
+            mode: BlurhashDecodeMode.experimentalNyquist,
+          );
+
+          expect(exactRgba.length, equals(stdRgba.length));
+          expect(nyqRgba.length, equals(stdRgba.length));
+          for (var i = 0; i < stdRgba.length; i++) {
+            expect(
+              (exactRgba[i] - stdRgba[i]).abs(),
+              lessThanOrEqualTo(1),
+              reason: 'SIMD-Remez drift > 1 LSB for $hash at ${w}x$h',
+            );
+          }
+
+          final nyqBmp = decodeBlurhash(
+            blurhashString: hash,
+            width: w,
+            height: h,
+            enableCache: false,
+            mode: BlurhashDecodeMode.experimentalNyquist,
+          );
+          final stride = (w * 3 + 3) & ~3;
+          for (var y = 0; y < h; y++) {
+            for (var x = 0; x < w; x++) {
+              final ro = (y * w + x) * 4;
+              final bo = 54 + (h - 1 - y) * stride + x * 3;
+              expect(nyqBmp[bo], equals(nyqRgba[ro + 2]));
+              expect(nyqBmp[bo + 1], equals(nyqRgba[ro + 1]));
+              expect(nyqBmp[bo + 2], equals(nyqRgba[ro]));
+            }
+          }
+        }
+      }
+    });
+
+    test('cache keys isolate different BlurhashDecodeMode outputs', () {
+      final a = decodeBlurhashRgba(
+        blurhashString: _sampleHashes[0],
+        width: 64,
+        height: 64,
+        mode: BlurhashDecodeMode.exact,
+      );
+      final b = decodeBlurhashRgba(
+        blurhashString: _sampleHashes[0],
+        width: 64,
+        height: 64,
+        mode: BlurhashDecodeMode.experimentalNyquist,
+      );
+      expect(identical(a, b), isFalse);
+      expect(cacheSize, equals(2));
+    });
   });
 
   group('decodeBlurhash (24-bit BMP)', () {

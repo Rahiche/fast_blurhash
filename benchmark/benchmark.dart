@@ -109,17 +109,37 @@ void main() {
     (32, 32, 2000),
     (64, 64, 1000),
     (128, 128, 300),
+    (256, 256, 150),
   ]) {
     print('\n=== Decode ${w}x$h ($iters iterations, cache disabled) ===');
-    final cRgba = _bench('Native C (raw RGBA8)', iters, (i) {
+    final cStd = _bench('v0.1.0 Standard C (scalar RGBA)', iters, (i) {
       decodeBlurhashRgba(
         blurhashString: _hashes[i % _hashes.length],
         width: w,
         height: h,
         enableCache: false,
+        mode: BlurhashDecodeMode.standard,
       );
     });
-    final cBmp = _bench('Native C (24-bit BMP)', iters, (i) {
+    final cSimd = _bench('v0.2.0 Default SIMD-Remez (RGBA)', iters, (i) {
+      decodeBlurhashRgba(
+        blurhashString: _hashes[i % _hashes.length],
+        width: w,
+        height: h,
+        enableCache: false,
+        mode: BlurhashDecodeMode.exact,
+      );
+    });
+    final cNyq = _bench('v0.2.0 Nyquist Flag (RGBA)', iters, (i) {
+      decodeBlurhashRgba(
+        blurhashString: _hashes[i % _hashes.length],
+        width: w,
+        height: h,
+        enableCache: false,
+        mode: BlurhashDecodeMode.experimentalNyquist,
+      );
+    });
+    final cBmp = _bench('v0.2.0 Default SIMD-Remez (BMP)', iters, (i) {
       decodeBlurhash(
         blurhashString: _hashes[i % _hashes.length],
         width: w,
@@ -135,13 +155,16 @@ void main() {
     });
 
     print(
-      'Speedup C RGBA vs Naive Dart:      ${(dartNaive / cRgba).toStringAsFixed(1)}x',
+      'SIMD-Remez vs v0.1.0 Standard:     ${(cStd / cSimd).toStringAsFixed(1)}x',
     );
     print(
-      'Speedup C RGBA vs Separable Dart:  ${(dartSep / cRgba).toStringAsFixed(1)}x',
+      'Nyquist    vs v0.1.0 Standard:     ${(cStd / cNyq).toStringAsFixed(1)}x',
     );
     print(
-      'Speedup C BMP  vs Naive Dart:      ${(dartNaive / cBmp).toStringAsFixed(1)}x',
+      'SIMD-Remez vs Naive Dart:          ${(dartNaive / cSimd).toStringAsFixed(1)}x',
+    );
+    print(
+      'SIMD BMP   vs Separable Dart:      ${(dartSep / cBmp).toStringAsFixed(1)}x',
     );
   }
 

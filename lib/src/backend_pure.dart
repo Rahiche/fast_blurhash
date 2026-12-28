@@ -139,8 +139,9 @@ Uint8List decodeRgbaBackend(
   String blurhashString,
   int width,
   int height,
-  double punch,
-) {
+  double punch, [
+  int mode = 1,
+]) {
   final parsed = _parseBlurhash(blurhashString, punch);
   final numX = parsed.numX;
   final numY = parsed.numY;
@@ -211,8 +212,9 @@ Uint8List decodeBmpBackend(
   String blurhashString,
   int width,
   int height,
-  double punch,
-) {
+  double punch, [
+  int mode = 1,
+]) {
   final rgba = decodeRgbaBackend(blurhashString, width, height, punch);
   final stride = (width * 3 + 3) & ~3;
   final pixelDataSize = stride * height;
