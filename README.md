@@ -1,119 +1,61 @@
 # fast_blurhash
 
-A high-performance BlurHash decoder and encoder for Dart and Flutter powered by a zero-dependency native C99 SIMD library (**ARM64 NEON** & **x86-64 SSE2**) via stable **Dart Build Hooks (`dart:ffi`)**, with an automatic pure-Dart fallback on **Web**.
+Fastest BlurHash decoder & encoder for Dart and Flutter — zero-dependency C99 SIMD (**ARM64 NEON** / **x86-64 SSE2**) via stable Dart Build Hooks, with an automatic pure-Dart fallback on **Web**.
 
-**[Live Interactive Demo & Visual Explainer →](https://rahiche.github.io/fast_blurhash/)**
+**[Interactive Demo & Visual Explainer →](https://rahiche.github.io/fast_blurhash/)**
 
-## What's New in v0.2.0
+## Install
 
-- **3.0×–3.8× faster than `v0.1.0` by default (`BlurhashDecodeMode.exact`):** Structure-of-Arrays SIMD (`NEON` 8-px / `SSE2` 4-px) + branchless degree-4 Remez minimax `linear → sRGB` polynomial with **≤ 1 LSB** max error (~59 dB PSNR).
-- **Up to 23× faster than `v0.1.0` with opt-in `BlurhashDecodeMode.experimentalNyquist`:** Nyquist-Adaptive Spectral Lattice with analytic dark-toe guard + fixed-point integer SIMD upsampling (automatically falls back to `exact` on small images).
-- **All 6 platforms verified:** Android (`arm64-v8a` 26.7 KB, `armeabi-v7a` 22.3 KB, `x86_64` 34.0 KB), iOS (`fast_blurhash.framework`), macOS, Linux, Windows, and Web (pure-Dart separable fallback).
-- **Zero extra toolchains & zero native leaks:** Compiles with the system C compiler (Clang/GCC/MSVC) via `native_toolchain_c`; uses zero-copy leaf FFI calls (`Uint8List.address`) verified at **+0 KB RSS delta** across 1.3 GB of decoded traffic.
+```bash
+dart pub add fast_blurhash
+```
 
-## Speed vs. Previous Version (`v0.1.0`)
-
-Measured directly on **iOS 18.5 (`arm64` NEON)** and **Android (`arm64-v8a` NEON)** with caching disabled (24-bit BMP; `512×512` is RGBA8):
-
-| Size | `v0.1.0` (Scalar C) | `v0.2.0` Default (`SIMD-Remez`, ≤ 1 LSB) | `v0.2.0` Flag (`experimentalNyquist`) | Speedup vs. `v0.1.0` |
-| :--- | ---: | ---: | ---: | ---: |
-| **32×32** (iOS / Android) | 4.87 / 5.36 µs | **1.65 / 1.72 µs** | 1.69 / 1.71 µs | **3.0× / 3.1×** |
-| **64×64** (iOS / Android) | 17.70 / 17.96 µs | **5.41 / 5.55 µs** | **3.58 / 3.88 µs** | **3.3× (4.9× Nyquist)** |
-| **128×128** (iOS / Android) | 67.74 / 68.66 µs | **20.33 / 20.64 µs** | **6.91 / 7.14 µs** | **3.3× (9.8× Nyquist)** |
-| **256×256** (iOS / Android) | 288.01 / 266.92 µs | **76.34 / 79.69 µs** | **15.58 / 16.43 µs** | **3.8× (18.5× Nyquist)** |
-| **512×512** (iOS / Android) | 1,082.7 / 1,106.7 µs | **284.1 / 316.8 µs** | **47.1 / 54.4 µs** | **3.8× (23.0× Nyquist)** |
-
-*Compared to naive pure-Dart 2D DCT decoding (`~734 µs` at `64×64`, `~2,962 µs` at `128×128`), `v0.2.0` is **~135×–145× faster** in exact SIMD mode and **~200×–425× faster** with `experimentalNyquist`.*
-
-## Requirements
-
-- Dart SDK `>= 3.10.0` (Flutter `>= 3.38.0`) — Dart Build Hooks are enabled by default on stable.
+Requires Dart `>= 3.10.0` (Flutter `>= 3.38.0`). Works on **Android, iOS, macOS, Linux, Windows, and Web** with no Rust toolchain or manual build steps.
 
 ## Usage
-
-### Decode to 24-bit BMP (for `Image.memory` / `FadeInImage`)
 
 ```dart
 import 'package:fast_blurhash/fast_blurhash.dart';
 
-// Uses SIMD-Remez (BlurhashDecodeMode.exact) by default
-final bmpBytes = decodeBlurhash(
+// 1. Decode to 24-bit BMP for Image.memory (SIMD-Remez default, ≤ 1 LSB error)
+final bmp = decodeBlurhash(
   blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
   width: 64,
   height: 64,
 );
-```
 
-### Opt-in Nyquist-Adaptive Fast Mode (for 64px–512px placeholders)
-
-```dart
-final fastBmp = decodeBlurhash(
+// 2. Opt-in Nyquist mode for larger placeholders (64px–512px)
+final fast = decodeBlurhash(
   blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
   width: 256,
   height: 256,
   mode: BlurhashDecodeMode.experimentalNyquist,
 );
+
+// 3. Raw RGBA8 (for ui.ImageDescriptor.raw), async isolate, or encode
+final rgba = decodeBlurhashRgba(blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj', width: 64, height: 64);
+final asyncBmp = await decodeBlurhashIsolate(blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj', width: 64, height: 64);
+final hash = encodeBlurhash(rgba: rgba, width: 64, height: 64);
 ```
 
-### Decode to raw RGBA8 (fastest pipeline for Flutter `ui.Image`)
+Built-in bounded LRU cache (`cacheMaxEntries = 100`, `clearCache()`, `cacheSize`).
 
-Skips BMP encoding on the native side and image container decoding in Flutter:
+## Comparison vs. Other Packages
 
-```dart
-import 'dart:ui' as ui;
-import 'package:fast_blurhash/fast_blurhash.dart';
+Measured on Apple Silicon (`RGBA8`, 4×3 BlurHash, caching disabled):
 
-final rgba = decodeBlurhashRgba(
-  blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
-  width: 64,
-  height: 64,
-);
+| Package | Engine | 32×32 | 64×64 | 128×128 | 256×256 | Encode | Platforms |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: | :--- |
+| **`fast_blurhash`** *(default)* | C99 SIMD-Remez | **1.7 µs** | **5.5 µs** | **20.0 µs** | **80.8 µs** | ✓ | All 6 (incl. Web) |
+| **`fast_blurhash`** *(Nyquist flag)* | Spectral Lattice | **1.7 µs** | **2.7 µs** | **5.3 µs** | **12.8 µs** | ✓ | All 6 (incl. Web) |
+| `blurhash_ffi` | Reference C FFI | 77.5 µs | 296.7 µs | 1,183.2 µs | 4,841.8 µs | ✕ | Native only |
+| `flutter_blurhash` / `blurhash_dart` | Pure Dart 2D DCT | 193.1 µs | 749.2 µs | 2,983.2 µs | 11,949.3 µs | ✓ | All 6 |
 
-final buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
-final descriptor = ui.ImageDescriptor.raw(
-  buffer,
-  width: 64,
-  height: 64,
-  pixelFormat: ui.PixelFormat.rgba8888,
-);
-final codec = await descriptor.instantiateCodec();
-final frame = await codec.getNextFrame();
-final ui.Image image = frame.image;
-```
+At `256×256`, `fast_blurhash` is **60×–379× faster** than `blurhash_ffi` and **148×–936× faster** than pure Dart — within **4× of raw hardware `memcpy`** (`3.2 µs`).
 
-### Async (background isolate / microtask on Web)
+## References & Papers
 
-```dart
-final bmpBytes = await decodeBlurhashIsolate(
-  blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
-  width: 64,
-  height: 64,
-);
-```
-
-### Encode RGBA8 pixels to BlurHash
-
-```dart
-final hash = encodeBlurhash(
-  rgba: rgbaBytes, // width * height * 4 bytes in RGBA8888
-  width: 64,
-  height: 64,
-  componentX: 4,
-  componentY: 3,
-);
-```
-
-### Cache management
-
-```dart
-cacheMaxEntries = 200; // default is 100; set to 0 to disable caching
-print(cacheSize);
-clearCache();
-```
-
-## Running Benchmarks Locally
-
-```bash
-dart build cli --target=benchmark/benchmark.dart -o build/bench
-./build/bench/bundle/bin/benchmark
-```
+- **Separable 2D DCT:** N. Ahmed, T. Natarajan, and K. R. Rao, *"Discrete Cosine Transform,"* IEEE Transactions on Computers, vol. C-23, no. 1, pp. 90–93, 1974.
+- **Minimax Polynomial sRGB (`linear → sRGB`):** E. Remez, *"Sur la détermination des polynômes d'approximation de degré donnée,"* Comm. Soc. Math. Kharkov, 1934; IEC 61966-2-1 (1999) sRGB transfer specification.
+- **Nyquist-Adaptive Spectral Lattice:** C. E. Shannon, *"Communication in the Presence of Noise,"* Proceedings of the IRE, vol. 37, no. 1, pp. 10–21, 1949 (applied to bandlimited `numX × numY ≤ 9×9` BlurHash spectra).
+- **BlurHash Algorithm:** D. Ågren / Wolt, [woltapp/blurhash](https://github.com/woltapp/blurhash) specification, 2019.
