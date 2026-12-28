@@ -46,9 +46,7 @@ class _BlurHashDemoState extends State<BlurHashDemo> {
             ),
             Padding(
               padding: const EdgeInsets.only(right: 16.0),
-              child: Center(
-                child: Text(useAsync ? 'Async' : 'Sync'),
-              ),
+              child: Center(child: Text(useAsync ? 'Async' : 'Sync')),
             ),
           ],
         ),
@@ -104,7 +102,23 @@ class _FastBlurhashWidgetBuilderState extends State<FastBlurhashWidgetBuilder> {
   @override
   void initState() {
     super.initState();
-    _blurhashFuture = decodeBlurhashIsolate(
+    _blurhashFuture = _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant FastBlurhashWidgetBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.blurhashString != widget.blurhashString ||
+        oldWidget.height != widget.height ||
+        oldWidget.width != widget.width ||
+        oldWidget.punch != widget.punch ||
+        oldWidget.enableCache != widget.enableCache) {
+      _blurhashFuture = _load();
+    }
+  }
+
+  Future<Uint8List> _load() {
+    return decodeBlurhashIsolate(
       blurhashString: widget.blurhashString,
       height: widget.height,
       width: widget.width,
