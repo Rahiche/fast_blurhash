@@ -411,6 +411,113 @@ h2 {
 }
 
 /* PUB.DEV COMPARISON */
+.sec-sub {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+
+.ships-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.ships-strip span {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--soft);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.ships-strip strong {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.choice-card {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.choice-primary {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.04);
+}
+
+.choice-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.choice-head h3 {
+  font-size: 0.86rem;
+  font-weight: 600;
+  flex: 1;
+}
+
+.c-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.c-dot.blue { background: var(--blue); }
+.c-dot.purple { background: var(--purple); }
+.c-dot.red { background: var(--red); }
+
+.c-badge {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.c-badge.blue { color: var(--blue); border-color: rgba(56, 189, 248, 0.35); }
+.c-badge.purple { color: var(--purple); border-color: rgba(167, 139, 250, 0.35); }
+.c-badge.red { color: var(--red); border-color: rgba(248, 113, 113, 0.35); }
+
+.choice-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--soft);
+}
+
+.choice-list li {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 6px;
+}
+
+.choice-list li.pro span { color: var(--emerald); font-weight: 700; }
+.choice-list li.con span { color: var(--red); font-weight: 700; }
+.choice-list code {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--text);
+}
+
 .cmp-bars {
   display: flex;
   flex-direction: column;
@@ -515,6 +622,10 @@ h2 {
 .foot div { display: flex; gap: 18px; }
 .foot a { color: var(--dim); text-decoration: none; }
 .foot a:hover { color: var(--text); }
+
+@media (max-width: 720px) {
+  .choice-grid { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 640px) {
   .chapters button span { display: none; }

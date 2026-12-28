@@ -19,6 +19,7 @@
     </a>
     <div class="nav-right">
       <a href="#playground">Playground</a>
+      <a href="#choose">CPU vs GPU</a>
       <a href="#compare">Compare</a>
       <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev ↗</a>
       <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub ↗</a>
@@ -85,6 +86,66 @@
         </div>
       </div>
       <div class="live-bench-out hidden" id="liveBenchOut"></div>
+    </section>
+
+    <!-- WHAT FAST_BLURHASH SHIPS + CPU vs GPU DECISION GUIDE -->
+    <section id="choose" class="section">
+      <div class="sec-head">
+        <h2>When to use what</h2>
+        <span class="sec-sub">What fast_blurhash ships · CPU FFI vs. GPU</span>
+      </div>
+
+      <div class="ships-strip">
+        <span><strong>fast_blurhash v0.2</strong></span>
+        <span>BMP &amp; Raw RGBA8</span>
+        <span>Encode RGBA → Hash</span>
+        <span>LRU Cache + Isolates</span>
+        <span>6 Platforms · Zero Rust</span>
+      </div>
+
+      <div class="choice-grid">
+        <article class="choice-card choice-primary">
+          <div class="choice-head">
+            <span class="c-dot blue"></span>
+            <h3>CPU FFI · fast_blurhash</h3>
+            <span class="c-badge blue">This package</span>
+          </div>
+          <ul class="choice-list">
+            <li class="pro"><span>✓</span> Feeds &amp; grids — decode once (1.7 µs), 1 cheap texture fetch/frame</li>
+            <li class="pro"><span>✓</span> Sync frame-0 — zero async shader compile flash</li>
+            <li class="pro"><span>✓</span> Returns <code>Uint8List</code> for <code>ImageProvider</code>, isolates, CLI &amp; servers</li>
+            <li class="pro"><span>✓</span> Includes BlurHash <strong>encoding</strong> &amp; Web fallback</li>
+            <li class="con"><span>✕</span> Per-frame animated hash morphs at 120Hz</li>
+          </ul>
+        </article>
+
+        <article class="choice-card">
+          <div class="choice-head">
+            <span class="c-dot purple"></span>
+            <h3>GPU Fragment Shader</h3>
+            <span class="c-badge purple">19 ns CPU</span>
+          </div>
+          <ul class="choice-list">
+            <li class="pro"><span>✓</span> 1–2 full-screen / 4K hero backdrops (0 B texture RAM)</li>
+            <li class="pro"><span>✓</span> Smooth 120fps animated punch / color morphs</li>
+            <li class="con"><span>✕</span> Dense scrolling grids — re-runs DCT on every pixel every frame (battery &amp; fill-rate cost)</li>
+            <li class="con"><span>✕</span> Async shader load (frame-0 blank), Flutter-only, no bytes or encode</li>
+          </ul>
+        </article>
+
+        <article class="choice-card">
+          <div class="choice-head">
+            <span class="c-dot red"></span>
+            <h3>GPU Compute</h3>
+            <span class="c-badge red">Skip for UI</span>
+          </div>
+          <ul class="choice-list">
+            <li class="pro"><span>✓</span> Encoding 4K camera frames already in GPU textures</li>
+            <li class="con"><span>✕</span> Placeholders &lt; 1024px — ~180 µs queue sync wall (10×–180× slower than CPU)</li>
+            <li class="con"><span>✕</span> Heavy Metal + Vulkan native maintenance</li>
+          </ul>
+        </article>
+      </div>
     </section>
 
     <!-- REAL PUB.DEV COMPARISON TABLE -->
