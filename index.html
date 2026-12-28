@@ -32,7 +32,7 @@
   <main class="container">
     <!-- MINIMAL HERO -->
     <section class="hero">
-      <h1>BlurHash, at the speed of RAM.</h1>
+      <h1>BlurHash, at the speed of RAM.<a href="#ram-footnote" class="ast" aria-label="Footnote">*</a></h1>
       <p class="hero-sub">Zero-dependency C99 SIMD for Android, iOS, Desktop &amp; Web.</p>
       <div class="hero-actions">
         <button class="cmd-pill" id="heroCopy">
@@ -332,10 +332,13 @@ final fast = decodeBlurhashRgba(
   </main>
 
   <footer class="foot container">
-    <span>fast_blurhash · MIT</span>
-    <div>
-      <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev</a>
-      <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub</a>
+    <p class="ram-footnote" id="ram-footnote">* Within 4× of raw hardware <code>memcpy</code> at 256×256 in Nyquist mode (12.8 µs vs. 3.2 µs) — approaching, not equal to raw DRAM bandwidth.</p>
+    <div class="foot-row">
+      <span>fast_blurhash · MIT</span>
+      <div>
+        <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev</a>
+        <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub</a>
+      </div>
     </div>
   </footer>
 

@@ -677,15 +677,38 @@ h2 {
   overflow-x: auto;
 }
 
+.ast {
+  font-size: 0.52em;
+  vertical-align: super;
+  color: var(--soft);
+  text-decoration: none;
+  margin-left: 2px;
+  transition: color 0.15s;
+}
+.ast:hover { color: var(--emerald); }
+
 .foot {
   padding: 24px 24px 44px;
   border-top: 1px solid var(--line);
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 14px;
   font-size: 0.78rem;
   color: var(--dim);
 }
-.foot div { display: flex; gap: 18px; }
+.ram-footnote {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.ram-footnote code { color: var(--soft); }
+.foot-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.foot-row div { display: flex; gap: 18px; }
 .foot a { color: var(--dim); text-decoration: none; }
 .foot a:hover { color: var(--text); }
 
