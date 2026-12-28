@@ -18,6 +18,7 @@
       <span class="ver" id="wasmBadge">WASM SIMD128</span>
     </a>
     <div class="nav-right">
+      <a href="#app-demo">App Demo</a>
       <a href="#playground">Playground</a>
       <a href="#choose">CPU vs GPU</a>
       <a href="#compare">Compare</a>
@@ -26,36 +27,110 @@
     </div>
   </header>
 
-  <!-- SCROLL-SCRUBBED INTERACTIVE VIDEO STAGE -->
-  <section class="film-track" id="filmTrack">
-    <div class="film-sticky">
-      <canvas id="filmWebGL" width="640" height="360"></canvas>
-      <canvas id="filmCanvas" width="1200" height="680"></canvas>
-
-      <div class="film-hud">
+  <!-- INTERACTIVE EXPLAINER VIDEO (ZERO SCROLL-JACKING — 100% NATIVE SCROLL) -->
+  <section class="film-section">
+    <div class="container">
+      <div class="film-hero-head">
         <div class="scene-kicker" id="sceneKicker">01 / 05 · THE RACE</div>
         <h1 class="scene-title" id="sceneTitle">BlurHash, at the speed of RAM.</h1>
         <div class="scene-sub" id="sceneSub">128×128 decode · real Apple Silicon timing</div>
       </div>
 
-      <!-- Video Transport Bar -->
-      <div class="player-bar">
-        <button class="play-btn" id="playBtn" aria-label="Play or pause interactive story">▶</button>
-        <div class="chapters" id="chapterNav">
-          <button data-scene="0" class="active"><span>01</span> Race</button>
-          <button data-scene="1"><span>02</span> pub.dev</button>
-          <button data-scene="2"><span>03</span> SIMD</button>
-          <button data-scene="3"><span>04</span> Nyquist</button>
-          <button data-scene="4"><span>05</span> Physics Limit</button>
+      <div class="film-player">
+        <div class="film-viewport">
+          <canvas id="filmWebGL" width="640" height="360"></canvas>
+          <canvas id="filmCanvas" width="1200" height="620"></canvas>
         </div>
-        <a class="skip-btn" href="#playground" title="Skip to interactive playground">Skip ↓</a>
-        <div class="timeline"><div class="timeline-fill" id="timelineFill"></div></div>
+
+        <div class="player-bar">
+          <button class="play-btn" id="playBtn" aria-label="Play or pause interactive video">⏸</button>
+          <div class="chapters" id="chapterNav">
+            <button data-scene="0" class="active"><span>01</span> Race</button>
+            <button data-scene="1"><span>02</span> pub.dev</button>
+            <button data-scene="2"><span>03</span> SIMD</button>
+            <button data-scene="3"><span>04</span> Nyquist</button>
+            <button data-scene="4"><span>05</span> Physics Limit</button>
+          </div>
+          <div class="timeline" id="timelineTrack" title="Click to scrub"><div class="timeline-fill" id="timelineFill"></div></div>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- INTERACTIVE PLAYGROUND -->
   <main class="container">
+    <!-- REAL-WORLD MOBILE FEED DEMO -->
+    <section id="app-demo" class="section">
+      <div class="sec-head">
+        <h2>In a real app</h2>
+        <span class="sec-sub">18-photo grid · live WASM decode · simulated network load</span>
+      </div>
+
+      <div class="phone-demo-grid">
+        <div class="phone-bezel">
+          <div class="phone-island"></div>
+          <div class="phone-status">
+            <span>9:41</span>
+            <span>5G · 100%</span>
+          </div>
+          <div class="phone-appbar">
+            <strong>Explore</strong>
+            <span class="phone-fps" id="phoneFps">120 fps</span>
+          </div>
+          <div class="phone-grid" id="phoneGrid"></div>
+          <div class="phone-tabbar">
+            <span class="active">●</span>
+            <span>○</span>
+            <span>○</span>
+            <span>○</span>
+          </div>
+        </div>
+
+        <div class="phone-controls">
+          <div class="ctrl-group">
+            <div class="ctrl-label">Engine</div>
+            <div class="tabs vertical-tabs" id="phoneEngineTabs">
+              <button data-engine="fast" class="active">
+                <strong>fast_blurhash</strong>
+                <span class="emerald">0.04 ms · 0 dropped frames</span>
+              </button>
+              <button data-engine="dart">
+                <strong>flutter_blurhash (Dart)</strong>
+                <span class="red">53.7 ms · 6 dropped frames</span>
+              </button>
+              <button data-engine="none">
+                <strong>No BlurHash</strong>
+                <span class="dim">Gray skeleton flash</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-label">Network</div>
+            <div class="tabs subtle" id="phoneNetTabs">
+              <button data-net="3g" class="active">Slow 3G</button>
+              <button data-net="4g">Fast 4G</button>
+              <button data-net="offline">Placeholders only</button>
+            </div>
+          </div>
+
+          <div class="budget-card">
+            <div class="budget-head">
+              <span>120Hz frame budget (8.3 ms)</span>
+              <strong id="budgetReadout" class="emerald">0.04 ms</strong>
+            </div>
+            <div class="budget-track">
+              <div class="budget-limit" title="8.3 ms frame budget"></div>
+              <div class="budget-fill" id="budgetFill"></div>
+            </div>
+            <div class="budget-sub" id="budgetSub">All 18 placeholders decoded in 0.5% of 1 frame</div>
+          </div>
+
+          <button class="reload-btn" id="phoneReloadBtn">↻ Reload feed</button>
+        </div>
+      </div>
+    </section>
+
     <section id="playground" class="section">
       <div class="sec-head">
         <h2>Try it live <span class="live-pill" id="liveEnginePill">WASM SIMD128 · 20 KB</span></h2>

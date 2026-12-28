@@ -309,20 +309,11 @@ const filmCanvas = document.getElementById('filmCanvas');
 const filmCtx = filmCanvas.getContext('2d');
 const filmWebGL = document.getElementById('filmWebGL');
 const renderFilmGL = createWebGLRenderer(filmWebGL);
-const filmTrack = document.getElementById('filmTrack');
 
-let filmProgress = 0;       // target 0..1 driven by scroll or autoplay
-let smoothProgress = 0;     // damped 0..1 for butter-smooth visual transitions
+let filmProgress = 0;       // 0..1 continuous video timeline (never touches window scroll!)
 let lastSceneIdx = -1;
-let isPlaying = false;
+let isPlaying = true;       // auto-plays gently like an explainer video
 let lastFrameMs = 0;
-
-function getScrollProgress() {
-  const rect = filmTrack.getBoundingClientRect();
-  const scrollable = filmTrack.offsetHeight - window.innerHeight;
-  if (scrollable <= 0) return 0;
-  return Math.max(0, Math.min(1, -rect.top / scrollable));
-}
 
 function easeOut(t) {
   return 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
@@ -691,28 +682,13 @@ function renderFilm(ms) {
   const t = ms * 0.001;
 
   if (isPlaying) {
-    const scrollable = filmTrack.offsetHeight - window.innerHeight;
-    filmProgress += dt * 0.048; // ~21 seconds full film
-    if (filmProgress >= 1) {
-      filmProgress = 1;
-      isPlaying = false;
-      document.getElementById('playBtn').textContent = '▶';
-    }
-    window.scrollTo(0, filmProgress * scrollable);
-    smoothProgress = filmProgress;
-  } else {
-    filmProgress = getScrollProgress();
-    // Smooth exponential damping so every millimeter of scroll feels silky & responsive
-    const alpha = 1 - Math.exp(-16 * dt);
-    smoothProgress += (filmProgress - smoothProgress) * alpha;
-    if (Math.abs(filmProgress - smoothProgress) < 0.0002) smoothProgress = filmProgress;
+    filmProgress = (filmProgress + dt * 0.04) % 1; // ~25s smooth looping video, zero scroll interference
   }
 
-  const sceneFloat = smoothProgress * 4.999;
+  const sceneFloat = filmProgress * 4.999;
   const sceneIdx = Math.min(4, Math.floor(sceneFloat));
   const localP = sceneFloat - sceneIdx;
 
-  // Update HUD only when chapter changes (avoids DOM thrashing every frame!)
   if (sceneIdx !== lastSceneIdx) {
     lastSceneIdx = sceneIdx;
     const sc = SCENES[sceneIdx];
@@ -723,9 +699,8 @@ function renderFilm(ms) {
       b.classList.toggle('active', i === sceneIdx);
     });
   }
-  document.getElementById('timelineFill').style.width = `${(smoothProgress * 100).toFixed(2)}%`;
+  document.getElementById('timelineFill').style.width = `${(filmProgress * 100).toFixed(2)}%`;
 
-  // Smooth fade-in of WebGL backdrop near/during Scene 4
   const glAlpha = Math.max(0, Math.min(1, (sceneFloat - 3.7) / 0.5)) * 0.28;
   filmWebGL.style.opacity = glAlpha.toFixed(3);
   if (glAlpha > 0.01 && renderFilmGL) {
@@ -733,26 +708,24 @@ function renderFilm(ms) {
     if (p) renderFilmGL(p, 320, 180);
   }
 
-  // Continuous tactile vertical parallax + smooth cross-fade at chapter boundaries
+  // Offset Y slightly upward since the title is now cleanly above the video viewport
   filmCtx.clearRect(0, 0, filmCanvas.width, filmCanvas.height);
 
-  const fadeOut = localP > 0.86 && sceneIdx < 4 ? (1 - localP) / 0.14 : 1;
-  const fadeIn = localP < 0.12 && sceneIdx > 0 ? localP / 0.12 : 1;
+  const fadeOut = localP > 0.9 && sceneIdx < 4 ? (1 - localP) / 0.1 : 1;
+  const fadeIn = localP < 0.08 && sceneIdx > 0 ? localP / 0.08 : 1;
   const mainAlpha = Math.max(0, Math.min(1, Math.min(fadeOut, fadeIn)));
-  const yShift = (0.5 - localP) * 28; // subtle continuous upward glide as you scroll
 
   filmCtx.save();
   filmCtx.globalAlpha = mainAlpha;
-  filmCtx.translate(0, yShift);
+  filmCtx.translate(0, -110);
   drawSceneByIndex(filmCtx, sceneIdx, localP, t);
   filmCtx.restore();
 
-  // Cross-fade next scene in softly during the final 14% of each chapter
-  if (localP > 0.86 && sceneIdx < 4) {
-    const nextAlpha = (localP - 0.86) / 0.14;
+  if (localP > 0.9 && sceneIdx < 4) {
+    const nextAlpha = (localP - 0.9) / 0.1;
     filmCtx.save();
     filmCtx.globalAlpha = nextAlpha;
-    filmCtx.translate(0, (1 - nextAlpha) * 28);
+    filmCtx.translate(0, -110);
     drawSceneByIndex(filmCtx, sceneIdx + 1, 0.25, t);
     filmCtx.restore();
   }
@@ -792,12 +765,13 @@ async function loadWasmEngine() {
       badge.textContent = 'WASM SIMD128 · 20 KB';
       badge.classList.add('ready');
     }
-    // Re-render film sample canvas & playground using the real C99 WASM binary!
+    // Re-render film sample canvas, phone grid, and playground using the real C99 WASM binary!
     const filmPx = wasmEngine.decodeRgba(FILM_HASH, 160, 100, 1.0, 1);
     if (filmPx) {
       filmSampleCanvas.getContext('2d').putImageData(new ImageData(filmPx, 160, 100), 0, 0);
     }
     updatePlayground();
+    triggerPhoneFeed(false);
   } catch (err) {
     console.warn('WASM SIMD128 unavailable, using JS fallback:', err);
     const pill = document.getElementById('liveEnginePill');
@@ -839,6 +813,205 @@ function runLiveBrowserBenchmark() {
     `<span>JS: <strong>${Math.round(jsUs)} µs</strong></span>` +
     `<span style="color:#38bdf8">fast_blurhash SIMD: <strong>${Math.round(simdUs)} µs</strong> (${(jsUs / simdUs).toFixed(1)}×)</span>` +
     `<span style="color:#34d399">fast_blurhash Nyquist: <strong>${Math.round(nyqUs)} µs</strong> (${(jsUs / nyqUs).toFixed(1)}×)</span>`;
+}
+
+/* ============================================================================
+ * Real-World Phone Grid Demo (18 Photos, Live WASM Decode + Simulated Network)
+ * ========================================================================== */
+const PHONE_ITEMS = [
+  { hash: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj', kind: 'mountain', accent: '#f59e0b' },
+  { hash: 'LKO2?U%2Tw=w]~RBVZRi};RPxuwH', kind: 'sunset', accent: '#fb7185' },
+  { hash: 'THEC,t~qWGb=IUxI%ejEIBR~xuaf', kind: 'forest', accent: '#34d399' },
+  { hash: 'TKLpT@?w=V_3RkH=10IU,nT1NGn4', kind: 'neon', accent: '#38bdf8' },
+  { hash: 'TgDSt8kDWV~qt7WV_3s:ay?bofj@', kind: 'arch', accent: '#e4e4e7' },
+  { hash: 'LGF5]+Yk^6#M@-5c,1J5@[or[Q6.', kind: 'dune', accent: '#fbbf24' },
+  { hash: 'L6PZfSi_.AyE_3t7t7R**0o#DgR4', kind: 'ocean', accent: '#60a5fa' },
+  { hash: 'LKN]Rv%2Tw=w]~RBVZRi};RPxuwH', kind: 'sunset', accent: '#f472b6' },
+  { hash: 'L5H2EC=PM+yV0g-mq.wG9c010J}I', kind: 'night', accent: '#a78bfa' },
+  { hash: 'L47+n#9F00~q00Rj-;M{00M{?bRj', kind: 'arch', accent: '#cbd5e1' },
+  { hash: 'L9B:9;~q00IU00-;M{xu00t7ofWB', kind: 'mountain', accent: '#93c5fd' },
+  { hash: 'L8A1@u~q00M{00ay?bWB00ofIUay', kind: 'forest', accent: '#6ee7b7' },
+  { hash: 'L7C6k%~q00xu00Rj-;WB00t7M{of', kind: 'ocean', accent: '#38bdf8' },
+  { hash: 'LBF6~.~q00of00WB-;ay00RjM{xu', kind: 'dune', accent: '#fcd34d' },
+  { hash: 'L35#?{~q00M{00ay-;Rj00WBofxu', kind: 'night', accent: '#818cf8' },
+  { hash: 'LCE2_~~q00ay00xu-;WB00ofRjM{', kind: 'sunset', accent: '#fda4af' },
+  { hash: 'L9F$3.~q00Rj00WB-;xu00ayofM{', kind: 'neon', accent: '#2dd4bf' },
+  { hash: 'L59i+.~q00xu00ay-;M{00WBRjof', kind: 'mountain', accent: '#a5b4fc' },
+];
+
+const phoneState = { engine: 'fast', net: '3g', timers: [] };
+
+/* Draws a crisp, stylized photography-like scene tinted to match its BlurHash DC color
+ * so the BlurHash -> crisp image cross-fade looks seamless and never relies on external URLs. */
+function drawSharpPhoto(canvas, parsed, item, idx) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  // Base BlurHash image softened slightly as atmospheric light
+  const basePx = wasmEngine
+    ? wasmEngine.decodeRgba(item.hash, w, h, 1.05, 1) || decodeSeparable(parsed, w, h, remezSrgb)
+    : decodeSeparable(parsed, w, h, remezSrgb);
+  ctx.putImageData(new ImageData(basePx, w, h), 0, 0);
+
+  // Add crisp geometric/photographic foreground detail matching scene type
+  ctx.save();
+  if (item.kind === 'mountain') {
+    // Glowing sun + crisp layered peaks
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.arc(w * (0.28 + (idx % 3) * 0.2), h * 0.28, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(10,12,20,0.52)';
+    ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w * 0.35, h * 0.48); ctx.lineTo(w * 0.68, h * 0.72); ctx.lineTo(w, h * 0.42); ctx.lineTo(w, h); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(8,10,16,0.78)';
+    ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w * 0.22, h * 0.66); ctx.lineTo(w * 0.56, h * 0.54); ctx.lineTo(w, h * 0.78); ctx.lineTo(w, h); ctx.closePath(); ctx.fill();
+  } else if (item.kind === 'sunset' || item.kind === 'ocean') {
+    // Horizon + crisp sun reflection ripples
+    const hy = h * 0.56;
+    ctx.fillStyle = 'rgba(255,250,235,0.85)';
+    ctx.beginPath(); ctx.arc(w * 0.5, hy - 14, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.fillRect(0, hy, w, h - hy);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    for (let r = 0; r < 6; r++) {
+      const rw = 26 - r * 3;
+      ctx.fillRect(w * 0.5 - rw / 2, hy + 5 + r * 6, rw, 2);
+    }
+  } else if (item.kind === 'arch') {
+    // Minimalist architectural lines & windows
+    ctx.fillStyle = 'rgba(12,12,18,0.68)';
+    ctx.fillRect(w * 0.14, h * 0.34, w * 0.42, h * 0.66);
+    ctx.fillStyle = 'rgba(20,22,30,0.82)';
+    ctx.fillRect(w * 0.52, h * 0.22, w * 0.38, h * 0.78);
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    for (let ry = 0; ry < 5; ry++) {
+      for (let rx = 0; rx < 3; rx++) {
+        ctx.fillRect(w * 0.57 + rx * 10, h * 0.30 + ry * 12, 5, 6);
+      }
+    }
+  } else if (item.kind === 'forest') {
+    ctx.fillStyle = 'rgba(8,22,16,0.72)';
+    for (let t = 0; t < 5; t++) {
+      const tx = 10 + t * 20;
+      const th = 36 + ((idx + t) % 3) * 14;
+      ctx.beginPath(); ctx.moveTo(tx, h); ctx.lineTo(tx + 10, h - th); ctx.lineTo(tx + 20, h); ctx.closePath(); ctx.fill();
+    }
+  } else {
+    // Crisp bokeh circles + subtle frame vignette
+    for (let k = 0; k < 5; k++) {
+      ctx.fillStyle = `rgba(255,255,255,${0.14 + (k % 3) * 0.1})`;
+      ctx.beginPath();
+      ctx.arc(((idx * 23 + k * 31) % 76) + 10, ((idx * 17 + k * 27) % 80) + 12, 5 + (k % 4) * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function buildPhoneGrid() {
+  const grid = document.getElementById('phoneGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  PHONE_ITEMS.forEach((item, idx) => {
+    const tile = document.createElement('div');
+    tile.className = 'phone-tile';
+    const blurC = document.createElement('canvas');
+    blurC.className = 'tile-blur';
+    blurC.width = 32;
+    blurC.height = 36;
+    const sharpC = document.createElement('canvas');
+    sharpC.className = 'tile-sharp';
+    sharpC.width = 96;
+    sharpC.height = 108;
+
+    const parsed = parseBlurhash(item.hash, 1.0);
+    if (parsed) {
+      drawSharpPhoto(sharpC, parsed, item, idx);
+    }
+    tile.appendChild(blurC);
+    tile.appendChild(sharpC);
+    grid.appendChild(tile);
+  });
+}
+
+function clearPhoneTimers() {
+  for (const id of phoneState.timers) clearTimeout(id);
+  phoneState.timers = [];
+}
+
+function triggerPhoneFeed(replayNetwork = true) {
+  clearPhoneTimers();
+  const tiles = document.querySelectorAll('#phoneGrid .phone-tile');
+  if (!tiles.length) return;
+
+  const fpsBadge = document.getElementById('phoneFps');
+  const readout = document.getElementById('budgetReadout');
+  const fill = document.getElementById('budgetFill');
+  const sub = document.getElementById('budgetSub');
+
+  // Update frame-budget HUD
+  if (phoneState.engine === 'fast') {
+    fpsBadge.textContent = '120 fps';
+    fpsBadge.classList.remove('jank');
+    readout.textContent = '0.04 ms';
+    readout.className = 'emerald';
+    fill.style.width = '1.5%';
+    fill.style.background = '#34d399';
+    sub.textContent = '18 tiles decoded in 0.04 ms (0.5% of 1 frame @ 120Hz)';
+  } else if (phoneState.engine === 'dart') {
+    fpsBadge.textContent = 'jank · 6 drops';
+    fpsBadge.classList.add('jank');
+    readout.textContent = '53.7 ms';
+    readout.className = 'red';
+    fill.style.width = '100%';
+    fill.style.background = '#f87171';
+    sub.textContent = 'Pure Dart overflows 8.3 ms frame budget by 6.4× → visible pop-in stutter';
+  } else {
+    fpsBadge.textContent = 'blank boxes';
+    fpsBadge.classList.remove('jank');
+    readout.textContent = '0 ms';
+    readout.className = 'dim';
+    fill.style.width = '0%';
+    sub.textContent = 'Users stare at empty gray skeletons until each network image finishes';
+  }
+
+  tiles.forEach((tile, idx) => {
+    tile.classList.remove('loaded', 'skeleton');
+    const blurC = tile.querySelector('.tile-blur');
+    const ctx = blurC.getContext('2d');
+    const item = PHONE_ITEMS[idx];
+    const parsed = parseBlurhash(item.hash, 1.0);
+
+    if (phoneState.engine === 'none') {
+      ctx.clearRect(0, 0, blurC.width, blurC.height);
+      tile.classList.add('skeleton');
+    } else if (phoneState.engine === 'fast') {
+      // Instant Frame-0 decode via real fast_blurhash.wasm!
+      const px = wasmEngine
+        ? wasmEngine.decodeRgba(item.hash, 32, 36, 1.0, 1) || decodeSeparable(parsed, 32, 36, remezSrgb)
+        : decodeSeparable(parsed, 32, 36, remezSrgb);
+      ctx.putImageData(new ImageData(px, 32, 36), 0, 0);
+    } else {
+      // Simulate real Pure Dart staggered decode lag (~3 ms per 128px tile = visible sequential pop-in)
+      ctx.clearRect(0, 0, blurC.width, blurC.height);
+      tile.classList.add('skeleton');
+      const delay = 45 + idx * 32;
+      phoneState.timers.push(setTimeout(() => {
+        const px = wasmEngine
+          ? wasmEngine.decodeRgba(item.hash, 32, 36, 1.0, 1) || decodeSeparable(parsed, 32, 36, remezSrgb)
+          : decodeSeparable(parsed, 32, 36, remezSrgb);
+        ctx.putImageData(new ImageData(px, 32, 36), 0, 0);
+        tile.classList.remove('skeleton');
+      }, delay));
+    }
+
+    // Staggered simulated network arrival of sharp photos
+    if (replayNetwork && phoneState.net !== 'offline') {
+      const baseDelay = phoneState.net === '3g' ? 550 : 180;
+      const spread = phoneState.net === '3g' ? 1400 : 420;
+      const netDelay = baseDelay + ((idx * 197 + 83) % spread);
+      phoneState.timers.push(setTimeout(() => {
+        tile.classList.add('loaded');
+      }, netDelay));
+    }
+  });
 }
 
 /* ============================================================================
@@ -982,29 +1155,26 @@ function renderCompareBars() {
 }
 
 function init() {
-  // Play / Pause film button
+  // Play / Pause + clickable timeline scrub (NEVER touches window scroll!)
   const playBtn = document.getElementById('playBtn');
   playBtn.onclick = () => {
-    if (filmProgress >= 0.99) {
-      window.scrollTo(0, 0);
-      filmProgress = 0;
-    }
     isPlaying = !isPlaying;
     playBtn.textContent = isPlaying ? '⏸' : '▶';
   };
-  window.addEventListener('wheel', () => {
-    if (isPlaying) { isPlaying = false; playBtn.textContent = '▶'; }
-  }, { passive: true });
 
-  // Chapter click jumps smoothly to that scene
+  const timelineTrack = document.getElementById('timelineTrack');
+  if (timelineTrack) {
+    timelineTrack.onclick = (e) => {
+      const rect = timelineTrack.getBoundingClientRect();
+      filmProgress = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    };
+  }
+
+  // Chapter click jumps straight to that chapter inside the video player
   document.querySelectorAll('#chapterNav button').forEach((b) => {
     b.onclick = () => {
-      isPlaying = false;
-      playBtn.textContent = '▶';
       const idx = Number(b.dataset.scene);
-      const scrollable = filmTrack.offsetHeight - window.innerHeight;
-      const targetP = (idx + 0.65) / 5;
-      window.scrollTo({ top: targetP * scrollable, behavior: 'smooth' });
+      filmProgress = (idx + 0.35) / 5;
     };
   });
 
@@ -1069,8 +1239,30 @@ function init() {
     });
   };
 
+  // Phone app demo controls
+  buildPhoneGrid();
+  document.querySelectorAll('#phoneEngineTabs button').forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll('#phoneEngineTabs button').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      phoneState.engine = b.dataset.engine;
+      triggerPhoneFeed(true);
+    };
+  });
+  document.querySelectorAll('#phoneNetTabs button').forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll('#phoneNetTabs button').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      phoneState.net = b.dataset.net;
+      triggerPhoneFeed(true);
+    };
+  });
+  const reloadBtn = document.getElementById('phoneReloadBtn');
+  if (reloadBtn) reloadBtn.onclick = () => triggerPhoneFeed(true);
+
   updatePlayground();
   renderCompareBars();
+  triggerPhoneFeed(true);
   loadWasmEngine();
   requestAnimationFrame(renderFilm);
 }
