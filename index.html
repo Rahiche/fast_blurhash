@@ -15,7 +15,7 @@
     <a href="#" class="logo">
       <span class="logo-dot" id="brandDot"></span>
       <span>fast_blurhash</span>
-      <span class="ver">v0.2.0</span>
+      <span class="ver" id="wasmBadge">WASM SIMD128</span>
     </a>
     <div class="nav-right">
       <a href="#playground">Playground</a>
@@ -56,7 +56,7 @@
   <main class="container">
     <section id="playground" class="section">
       <div class="sec-head">
-        <h2>Try it live</h2>
+        <h2>Try it live <span class="live-pill" id="liveEnginePill">WASM SIMD128 · 20 KB</span></h2>
         <div class="hero-stat" id="heroStat">20.0 µs</div>
       </div>
 
@@ -80,9 +80,11 @@
           <div class="view-pills" id="viewPills">
             <button data-view="lattice">Grid</button>
             <button data-view="diff">10× Diff</button>
+            <button id="liveBenchBtn" title="Run real WASM SIMD128 vs JS benchmark on your CPU">▶ Bench</button>
           </div>
         </div>
       </div>
+      <div class="live-bench-out hidden" id="liveBenchOut"></div>
     </section>
 
     <!-- REAL PUB.DEV COMPARISON TABLE -->

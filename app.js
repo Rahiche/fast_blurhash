@@ -727,6 +727,89 @@ function renderFilm(ms) {
 }
 
 /* ============================================================================
+ * Real WebAssembly SIMD128 Engine (fast_blurhash.wasm — 20 KB compiled from C99)
+ * ========================================================================== */
+let wasmEngine = null;
+
+async function loadWasmEngine() {
+  try {
+    let result;
+    if (WebAssembly.instantiateStreaming) {
+      result = await WebAssembly.instantiateStreaming(fetch('fast_blurhash.wasm'));
+    } else {
+      const resp = await fetch('fast_blurhash.wasm');
+      result = await WebAssembly.instantiate(await resp.arrayBuffer());
+    }
+    const exp = result.instance.exports;
+    wasmEngine = {
+      memory: exp.memory,
+      hashPtr: exp.get_hash_ptr(),
+      outPtr: exp.get_out_ptr(),
+      decodeRgba(hash, w, h, punch, modeCode) {
+        const hmem = new Uint8Array(exp.memory.buffer, this.hashPtr, hash.length);
+        for (let i = 0; i < hash.length; i++) hmem[i] = hash.charCodeAt(i);
+        const rc = exp.decode_rgba_mode(hash.length, w, h, punch, modeCode);
+        if (rc !== 0) return null;
+        return new Uint8ClampedArray(exp.memory.buffer, this.outPtr, w * h * 4).slice();
+      },
+    };
+    const badge = document.getElementById('wasmBadge');
+    if (badge) {
+      badge.textContent = 'WASM SIMD128 · 20 KB';
+      badge.classList.add('ready');
+    }
+    // Re-render film sample canvas & playground using the real C99 WASM binary!
+    const filmPx = wasmEngine.decodeRgba(FILM_HASH, 160, 100, 1.0, 1);
+    if (filmPx) {
+      filmSampleCanvas.getContext('2d').putImageData(new ImageData(filmPx, 160, 100), 0, 0);
+    }
+    updatePlayground();
+  } catch (err) {
+    console.warn('WASM SIMD128 unavailable, using JS fallback:', err);
+    const pill = document.getElementById('liveEnginePill');
+    if (pill) pill.textContent = 'JS Fallback';
+  }
+}
+
+function runLiveBrowserBenchmark() {
+  const out = document.getElementById('liveBenchOut');
+  out.classList.remove('hidden');
+  const hash = pgState.hash;
+  const parsed = parseBlurhash(hash, 1.0);
+  if (!parsed) return;
+  const w = 256, h = 256;
+
+  // Measure JS reference
+  const jsIters = 12;
+  decodeSeparable(parsed, w, h, exactSrgb);
+  let t0 = performance.now();
+  for (let i = 0; i < jsIters; i++) decodeSeparable(parsed, w, h, exactSrgb);
+  const jsUs = ((performance.now() - t0) * 1000) / jsIters;
+
+  if (!wasmEngine) {
+    out.innerHTML = `<span>Your browser (256×256): JS ${Math.round(jsUs)} µs · WASM unavailable</span>`;
+    return;
+  }
+
+  const benchWasm = (mode, iters) => {
+    for (let i = 0; i < 8; i++) wasmEngine.decodeRgba(hash, w, h, 1.0, mode);
+    const s = performance.now();
+    for (let i = 0; i < iters; i++) wasmEngine.decodeRgba(hash, w, h, 1.0, mode);
+    return ((performance.now() - s) * 1000) / iters;
+  };
+  const stdUs = benchWasm(0, 40);
+  const simdUs = benchWasm(1, 80);
+  const nyqUs = benchWasm(2, 160);
+
+  out.innerHTML =
+    `<span>Your CPU (256×256 live):</span>` +
+    `<span>JS: <strong>${Math.round(jsUs)} µs</strong></span>` +
+    `<span>WASM Std: <strong>${Math.round(stdUs)} µs</strong></span>` +
+    `<span style="color:#38bdf8">WASM SIMD: <strong>${Math.round(simdUs)} µs</strong> (${(jsUs / simdUs).toFixed(1)}×)</span>` +
+    `<span style="color:#34d399">WASM Nyquist: <strong>${Math.round(nyqUs)} µs</strong> (${(jsUs / nyqUs).toFixed(1)}×)</span>`;
+}
+
+/* ============================================================================
  * Interactive Playground + pub.dev Comparison Section
  * ========================================================================== */
 const PRESETS = [
@@ -806,15 +889,21 @@ function updatePlayground() {
   } else {
     webglCanvas.classList.add('hidden');
     previewCanvas.classList.remove('hidden');
+    const engineTag = wasmEngine ? 'WASM' : 'JS';
     let px = ref;
-    if (pgState.mode === 'simd' || pgState.mode === 'gpu') {
-      px = decodeSeparable(parsed, w, h, remezSrgb);
-      tag = 'SIMD · ≤ 1 LSB';
+    if (pgState.mode === 'standard') {
+      px = wasmEngine ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 0) || ref : ref;
+      tag = `${engineTag} Standard · Exact`;
+    } else if (pgState.mode === 'simd' || pgState.mode === 'gpu') {
+      px = wasmEngine
+        ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 1) || decodeSeparable(parsed, w, h, remezSrgb)
+        : decodeSeparable(parsed, w, h, remezSrgb);
+      tag = `${engineTag} SIMD128 · ≤ 1 LSB`;
     } else if (pgState.mode === 'nyquist') {
-      px = decodeNyquist(parsed, w, h).pixels;
-      tag = `Nyquist · ${lat.cw}×${lat.ch} knots`;
-    } else {
-      tag = 'Standard · Exact';
+      px = wasmEngine
+        ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 2) || decodeNyquist(parsed, w, h).pixels
+        : decodeNyquist(parsed, w, h).pixels;
+      tag = `${engineTag} Nyquist · ${lat.cw}×${lat.ch} knots`;
     }
     previewCanvas.width = w;
     previewCanvas.height = h;
@@ -924,15 +1013,20 @@ function init() {
     };
   });
 
-  document.querySelectorAll('#viewPills button').forEach((b) => {
+  document.querySelectorAll('#viewPills button[data-view]').forEach((b) => {
     b.onclick = () => {
       pgState.overlay = pgState.overlay === b.dataset.view ? null : b.dataset.view;
-      document.querySelectorAll('#viewPills button').forEach((x) => {
+      document.querySelectorAll('#viewPills button[data-view]').forEach((x) => {
         x.classList.toggle('active', x.dataset.view === pgState.overlay);
       });
       updatePlayground();
     };
   });
+
+  const liveBenchBtn = document.getElementById('liveBenchBtn');
+  if (liveBenchBtn) {
+    liveBenchBtn.onclick = runLiveBrowserBenchmark;
+  }
 
   document.querySelectorAll('#cmpResTabs button').forEach((b) => {
     b.onclick = () => {
@@ -953,6 +1047,7 @@ function init() {
 
   updatePlayground();
   renderCompareBars();
+  loadWasmEngine();
   requestAnimationFrame(renderFilm);
 }
 
