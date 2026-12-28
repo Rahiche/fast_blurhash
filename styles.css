@@ -20,7 +20,6 @@ html {
   background: var(--bg);
   color: var(--text);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -126,7 +125,7 @@ body {
 /* SCROLL-SCRUBBED VIDEO STAGE */
 .film-track {
   position: relative;
-  height: 560vh;
+  height: 300vh;
 }
 
 .film-sticky {
@@ -231,11 +230,35 @@ body {
 
 .player-bar > .play-btn:hover { background: rgba(255, 255, 255, 0.16); }
 
+.scene-kicker,
+.scene-title,
+.scene-sub {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.skip-btn {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--dim);
+  text-decoration: none;
+  padding: 5px 8px;
+  border-radius: 7px;
+  transition: color 0.15s, background 0.15s;
+}
+.skip-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .chapters {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding-left: 38px;
+  padding-right: 54px;
 }
 
 .chapters button {

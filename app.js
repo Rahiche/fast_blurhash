@@ -311,7 +311,9 @@ const filmWebGL = document.getElementById('filmWebGL');
 const renderFilmGL = createWebGLRenderer(filmWebGL);
 const filmTrack = document.getElementById('filmTrack');
 
-let filmProgress = 0; // 0..1 driven by scroll or autoplay
+let filmProgress = 0;       // target 0..1 driven by scroll or autoplay
+let smoothProgress = 0;     // damped 0..1 for butter-smooth visual transitions
+let lastSceneIdx = -1;
 let isPlaying = false;
 let lastFrameMs = 0;
 
@@ -675,6 +677,14 @@ function drawScenePhysics(ctx, localP) {
   ctx.textAlign = 'left';
 }
 
+function drawSceneByIndex(ctx, idx, localP, t) {
+  if (idx === 0) drawSceneRace(ctx, localP, t);
+  else if (idx === 1) drawScenePubDev(ctx, localP);
+  else if (idx === 2) drawSceneSimd(ctx, localP, t);
+  else if (idx === 3) drawSceneNyquist(ctx, localP, t);
+  else drawScenePhysics(ctx, localP);
+}
+
 function renderFilm(ms) {
   const dt = lastFrameMs ? Math.min(0.05, (ms - lastFrameMs) / 1000) : 0.016;
   lastFrameMs = ms;
@@ -682,46 +692,70 @@ function renderFilm(ms) {
 
   if (isPlaying) {
     const scrollable = filmTrack.offsetHeight - window.innerHeight;
-    filmProgress += dt * 0.042; // ~24 seconds full film
+    filmProgress += dt * 0.048; // ~21 seconds full film
     if (filmProgress >= 1) {
       filmProgress = 1;
       isPlaying = false;
       document.getElementById('playBtn').textContent = '▶';
     }
     window.scrollTo(0, filmProgress * scrollable);
+    smoothProgress = filmProgress;
   } else {
     filmProgress = getScrollProgress();
+    // Smooth exponential damping so every millimeter of scroll feels silky & responsive
+    const alpha = 1 - Math.exp(-16 * dt);
+    smoothProgress += (filmProgress - smoothProgress) * alpha;
+    if (Math.abs(filmProgress - smoothProgress) < 0.0002) smoothProgress = filmProgress;
   }
 
-  const sceneFloat = filmProgress * 4.999;
+  const sceneFloat = smoothProgress * 4.999;
   const sceneIdx = Math.min(4, Math.floor(sceneFloat));
   const localP = sceneFloat - sceneIdx;
 
-  // Update HUD + timeline + active chapter
-  const sc = SCENES[sceneIdx];
-  document.getElementById('sceneKicker').textContent = sc.kicker;
-  document.getElementById('sceneTitle').textContent = sc.title;
-  document.getElementById('sceneSub').textContent = sc.sub;
-  document.getElementById('timelineFill').style.width = `${(filmProgress * 100).toFixed(2)}%`;
-  document.querySelectorAll('#chapterNav button').forEach((b, i) => {
-    b.classList.toggle('active', i === sceneIdx);
-  });
+  // Update HUD only when chapter changes (avoids DOM thrashing every frame!)
+  if (sceneIdx !== lastSceneIdx) {
+    lastSceneIdx = sceneIdx;
+    const sc = SCENES[sceneIdx];
+    document.getElementById('sceneKicker').textContent = sc.kicker;
+    document.getElementById('sceneTitle').textContent = sc.title;
+    document.getElementById('sceneSub').textContent = sc.sub;
+    document.querySelectorAll('#chapterNav button').forEach((b, i) => {
+      b.classList.toggle('active', i === sceneIdx);
+    });
+  }
+  document.getElementById('timelineFill').style.width = `${(smoothProgress * 100).toFixed(2)}%`;
 
-  // Live glowing WebGL shader backdrop in Scene 4 (Physics ceiling)
-  if (sceneIdx === 4 && renderFilmGL) {
-    filmWebGL.style.opacity = '0.28';
+  // Smooth fade-in of WebGL backdrop near/during Scene 4
+  const glAlpha = Math.max(0, Math.min(1, (sceneFloat - 3.7) / 0.5)) * 0.28;
+  filmWebGL.style.opacity = glAlpha.toFixed(3);
+  if (glAlpha > 0.01 && renderFilmGL) {
     const p = parseBlurhash(FILM_HASH, 1.0 + Math.sin(t * 0.9) * 0.25);
     if (p) renderFilmGL(p, 320, 180);
-  } else {
-    filmWebGL.style.opacity = '0';
   }
 
+  // Continuous tactile vertical parallax + smooth cross-fade at chapter boundaries
   filmCtx.clearRect(0, 0, filmCanvas.width, filmCanvas.height);
-  if (sceneIdx === 0) drawSceneRace(filmCtx, localP, t);
-  else if (sceneIdx === 1) drawScenePubDev(filmCtx, localP);
-  else if (sceneIdx === 2) drawSceneSimd(filmCtx, localP, t);
-  else if (sceneIdx === 3) drawSceneNyquist(filmCtx, localP, t);
-  else drawScenePhysics(filmCtx, localP);
+
+  const fadeOut = localP > 0.86 && sceneIdx < 4 ? (1 - localP) / 0.14 : 1;
+  const fadeIn = localP < 0.12 && sceneIdx > 0 ? localP / 0.12 : 1;
+  const mainAlpha = Math.max(0, Math.min(1, Math.min(fadeOut, fadeIn)));
+  const yShift = (0.5 - localP) * 28; // subtle continuous upward glide as you scroll
+
+  filmCtx.save();
+  filmCtx.globalAlpha = mainAlpha;
+  filmCtx.translate(0, yShift);
+  drawSceneByIndex(filmCtx, sceneIdx, localP, t);
+  filmCtx.restore();
+
+  // Cross-fade next scene in softly during the final 14% of each chapter
+  if (localP > 0.86 && sceneIdx < 4) {
+    const nextAlpha = (localP - 0.86) / 0.14;
+    filmCtx.save();
+    filmCtx.globalAlpha = nextAlpha;
+    filmCtx.translate(0, (1 - nextAlpha) * 28);
+    drawSceneByIndex(filmCtx, sceneIdx + 1, 0.25, t);
+    filmCtx.restore();
+  }
 
   requestAnimationFrame(renderFilm);
 }
