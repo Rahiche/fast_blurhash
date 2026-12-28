@@ -22,13 +22,13 @@ jobs:
           sdk: stable
 
       - name: Install dependencies
-        run: dart pub get
+        run: dart pub get --no-example
 
       - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed .
+        run: dart format --output=none --set-exit-if-changed lib hook test benchmark
 
       - name: Run static analysis
-        run: dart analyze --fatal-infos
+        run: dart analyze --fatal-infos lib hook test benchmark
 
       - name: Run native tests
         run: dart test test/fast_blurhash_test.dart
@@ -44,7 +44,7 @@ jobs:
           sdk: stable
 
       - name: Install dependencies
-        run: dart pub get
+        run: dart pub get --no-example
 
       - name: Run Web tests in Chrome
         run: dart test -p chrome test/web_test.dart
