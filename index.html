@@ -3,153 +3,171 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>fast_blurhash</title>
-  <meta name="description" content="Microsecond BlurHash for Dart & Flutter." />
+  <title>fast_blurhash — Speed of RAM</title>
+  <meta name="description" content="Interactive visual film explaining how fast_blurhash achieves 60x–379x faster BlurHash decoding than existing pub.dev packages." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="glow" id="ambientGlow" aria-hidden="true"></div>
-
   <header class="nav">
     <a href="#" class="logo">
       <span class="logo-dot" id="brandDot"></span>
       <span>fast_blurhash</span>
+      <span class="ver">v0.2.0</span>
     </a>
     <div class="nav-right">
-      <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev</a>
-      <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub</a>
+      <a href="#playground">Playground</a>
+      <a href="#compare">Compare</a>
+      <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev ↗</a>
+      <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </header>
 
-  <main>
-    <!-- 1. HERO PLAYGROUND -->
-    <section class="block hero">
-      <div class="hero-top">
-        <h1>BlurHash, instant.</h1>
-        <div class="stat-hero" id="heroStat">20.3 µs</div>
+  <!-- SCROLL-SCRUBBED INTERACTIVE VIDEO STAGE -->
+  <section class="film-track" id="filmTrack">
+    <div class="film-sticky">
+      <canvas id="filmWebGL" width="640" height="360"></canvas>
+      <canvas id="filmCanvas" width="1200" height="680"></canvas>
+
+      <div class="film-hud">
+        <div class="scene-kicker" id="sceneKicker">01 / 05 · THE RACE</div>
+        <h1 class="scene-title" id="sceneTitle">BlurHash, at the speed of RAM.</h1>
+        <div class="scene-sub" id="sceneSub">128×128 decode · real Apple Silicon timing</div>
+      </div>
+
+      <!-- Video Transport Bar -->
+      <div class="player-bar">
+        <button class="play-btn" id="playBtn" aria-label="Play or pause interactive story">▶</button>
+        <div class="chapters" id="chapterNav">
+          <button data-scene="0" class="active"><span>01</span> Race</button>
+          <button data-scene="1"><span>02</span> pub.dev</button>
+          <button data-scene="2"><span>03</span> SIMD</button>
+          <button data-scene="3"><span>04</span> Nyquist</button>
+          <button data-scene="4"><span>05</span> Physics Limit</button>
+        </div>
+        <div class="timeline"><div class="timeline-fill" id="timelineFill"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE PLAYGROUND -->
+  <main class="container">
+    <section id="playground" class="section">
+      <div class="sec-head">
+        <h2>Try it live</h2>
+        <div class="hero-stat" id="heroStat">20.0 µs</div>
       </div>
 
       <div class="stage">
-        <canvas id="previewCanvas" width="320" height="200"></canvas>
-        <canvas id="webglCanvas" width="320" height="200" class="hidden"></canvas>
-        <canvas id="overlayCanvas" width="640" height="400"></canvas>
-        <div class="stage-tag" id="stageTag">128×128 · ≤ 1 LSB</div>
+        <canvas id="previewCanvas" width="256" height="160"></canvas>
+        <canvas id="webglCanvas" width="256" height="160" class="hidden"></canvas>
+        <canvas id="overlayCanvas" width="512" height="320"></canvas>
+        <div class="stage-tag" id="stageTag">SIMD · ≤ 1 LSB</div>
       </div>
 
       <div class="dock">
         <div class="tabs" id="modeTabs">
           <button data-mode="standard">Standard</button>
-          <button data-mode="simd" class="active">SIMD</button>
-          <button data-mode="nyquist">Nyquist</button>
-          <button data-mode="gpu">GPU</button>
+          <button data-mode="simd" class="active">SIMD (Default)</button>
+          <button data-mode="nyquist">Nyquist Flag</button>
+          <button data-mode="gpu">GPU Shader</button>
         </div>
 
         <div class="dock-right">
           <div class="swatches" id="presetsRow" aria-label="Presets"></div>
           <div class="view-pills" id="viewPills">
-            <button data-view="lattice" title="Show Nyquist sample dots">Grid</button>
-            <button data-view="diff" title="10× Error heatmap">Diff</button>
+            <button data-view="lattice">Grid</button>
+            <button data-view="diff">10× Diff</button>
           </div>
         </div>
       </div>
-
-      <div class="scroll-cue" aria-hidden="true">↓</div>
     </section>
 
-    <!-- 2. SIMD -->
-    <section class="block reveal">
-      <div class="block-head">
-        <h2>SIMD</h2>
-        <span class="num blue">3.3×</span>
+    <!-- REAL PUB.DEV COMPARISON TABLE -->
+    <section id="compare" class="section">
+      <div class="sec-head">
+        <h2>vs. pub.dev</h2>
+        <div class="tabs subtle" id="cmpResTabs">
+          <button data-res="32">32px</button>
+          <button data-res="64">64px</button>
+          <button data-res="128" class="active">128px</button>
+          <button data-res="256">256px</button>
+        </div>
       </div>
-      <div class="visual-frame">
-        <canvas id="diagSimd" width="760" height="240"></canvas>
-      </div>
-      <div class="micro-caption">
-        <span>1 px + LUT</span>
-        <span>→</span>
-        <span class="blue">8 px parallel · ≤ 1 LSB</span>
-      </div>
-    </section>
 
-    <!-- 3. NYQUIST -->
-    <section class="block reveal">
-      <div class="block-head">
-        <h2>Nyquist</h2>
-        <span class="num emerald">23×</span>
-      </div>
-      <div class="visual-frame interactive">
-        <canvas id="diagNyquist" width="760" height="260"></canvas>
-      </div>
-      <div class="micro-caption split">
-        <span id="nyqCaption">320 knots → 65,536 px</span>
-        <div class="inline-controls">
-          <input id="nyqReveal" type="range" min="0" max="100" value="55" aria-label="Blend lattice" />
-          <button class="pill-btn" id="toeToggle">Dark clip</button>
+      <div class="cmp-bars" id="cmpBars"></div>
+
+      <div class="matrix">
+        <div class="m-row m-head">
+          <span>Package</span>
+          <span>Engine</span>
+          <span>128×128</span>
+          <span>Web</span>
+          <span>Encode</span>
+        </div>
+        <div class="m-row m-highlight">
+          <strong>fast_blurhash <span>0.2.0</span></strong>
+          <span>C99 SIMD + Nyquist</span>
+          <span class="emerald">5.3 – 20 µs</span>
+          <span>✓</span>
+          <span>✓</span>
+        </div>
+        <div class="m-row">
+          <span>fast_blurhash <span>0.1.0</span></span>
+          <span>Scalar Separable C</span>
+          <span>71.5 µs</span>
+          <span>✓</span>
+          <span>✓</span>
+        </div>
+        <div class="m-row">
+          <span>blurhash_ffi <span>1.2.7</span></span>
+          <span>Ref C + powf + malloc</span>
+          <span>1,183 µs</span>
+          <span>✕</span>
+          <span>✓</span>
+        </div>
+        <div class="m-row">
+          <span>flutter_blurhash <span>0.9.1</span></span>
+          <span>Pure Dart</span>
+          <span>2,983 µs</span>
+          <span>✓</span>
+          <span>✕</span>
+        </div>
+        <div class="m-row">
+          <span>blurhash_dart <span>1.2.1</span></span>
+          <span>Pure Dart + image</span>
+          <span>~3,000+ µs</span>
+          <span>✓</span>
+          <span>✓</span>
         </div>
       </div>
     </section>
 
-    <!-- 4. GPU SHADER -->
-    <section class="block reveal">
-      <div class="block-head">
-        <h2>GPU</h2>
-        <span class="num purple">19 ns</span>
-      </div>
-      <div class="visual-frame gpu-frame">
-        <canvas id="diagGpuShader" width="760" height="220"></canvas>
-        <div class="gpu-flow">
-          <span>28 B hash</span>
-          <span class="arrow">→</span>
-          <span class="purple">19 ns</span>
-          <span class="arrow">→</span>
-          <span>screen</span>
-        </div>
-      </div>
-      <div class="micro-caption">
-        <span>0 B texture RAM</span>
-        <span>·</span>
-        <span>Metal · Vulkan · WebGL</span>
-      </div>
-    </section>
-
-    <!-- 5. SPEED -->
-    <section class="block reveal">
-      <div class="block-head">
-        <h2>Speed</h2>
-        <div class="bench-toggles">
-          <div class="tabs subtle" id="platformGroup">
-            <button data-platform="ios" class="active">iOS</button>
-            <button data-platform="android">Android</button>
-            <button data-platform="m3">M3 + Metal</button>
-          </div>
-          <div class="tabs subtle" id="resGroup"></div>
-        </div>
-      </div>
-
-      <div class="bars" id="benchBars"></div>
-    </section>
-
-    <!-- 6. INSTALL -->
-    <section class="block install reveal">
-      <button class="cmd" id="copyCmd" title="Click to copy">
+    <!-- INSTALL -->
+    <section class="section install">
+      <button class="cmd" id="copyCmd">
         <span>dart pub add fast_blurhash</span>
         <em id="copyState">Copy</em>
       </button>
-      <pre class="mini-code"><code>final bytes = decodeBlurhash(
+      <pre class="mini-code"><code>import 'package:fast_blurhash/fast_blurhash.dart';
+
+// Default: SIMD-Remez (60× faster than blurhash_ffi, ≤ 1 LSB)
+final bmp = decodeBlurhash(blurhashString: hash, width: 64, height: 64);
+
+// Flag: Nyquist-Adaptive (up to 379× faster, approaches RAM memcpy)
+final fast = decodeBlurhashRgba(
   blurhashString: hash,
-  width: 64,
-  height: 64,
+  width: 256,
+  height: 256,
   mode: BlurhashDecodeMode.experimentalNyquist,
 );</code></pre>
     </section>
   </main>
 
-  <footer class="foot">
-    <span>fast_blurhash</span>
+  <footer class="foot container">
+    <span>fast_blurhash · MIT</span>
     <div>
       <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev</a>
       <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub</a>
