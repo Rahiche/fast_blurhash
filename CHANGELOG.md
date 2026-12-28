@@ -1,3 +1,7 @@
+## 0.2.1
+
+* Streamlined documentation with concise package comparisons, 120Hz grid frame-budget context, and algorithm paper references.
+
 ## 0.2.0
 
 * **3.0×–3.8× faster default decoder (`BlurhashDecodeMode.exact` — SIMD-Remez):**

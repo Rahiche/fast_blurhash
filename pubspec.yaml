@@ -3,7 +3,7 @@ description: >-
   High-performance BlurHash decoder and encoder for Dart and Flutter powered
   by zero-dependency native C99 SIMD (NEON/SSE2 via Build Hooks) with a
   pure-Dart Web fallback.
-version: 0.2.0
+version: 0.2.1
 homepage: https://rahiche.github.io/fast_blurhash/
 repository: https://github.com/Rahiche/fast_blurhash
 issue_tracker: https://github.com/Rahiche/fast_blurhash/issues
