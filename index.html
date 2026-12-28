@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>fast_blurhash — Speed of RAM</title>
+  <title>fast_blurhash — Rebuilt for 120Hz</title>
   <meta name="description" content="Zero-dependency C99 SIMD BlurHash for Dart & Flutter. Scroll to see how fast it renders vs flutter_blurhash and blurhash_ffi." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -32,7 +32,7 @@
   <main class="container">
     <!-- MINIMAL HERO -->
     <section class="hero">
-      <h1>BlurHash, at the speed of RAM.<a href="#ram-footnote" class="ast" aria-label="Footnote">*</a></h1>
+      <h1>BlurHash, rebuilt for 120Hz.</h1>
       <p class="hero-sub">Zero-dependency C99 SIMD for Android, iOS, Desktop &amp; Web.</p>
       <div class="hero-actions">
         <button class="cmd-pill" id="heroCopy">
@@ -332,7 +332,6 @@ final fast = decodeBlurhashRgba(
   </main>
 
   <footer class="foot container">
-    <p class="ram-footnote" id="ram-footnote">* Within 4× of raw hardware <code>memcpy</code> at 256×256 in Nyquist mode (12.8 µs vs. 3.2 µs) — approaching, not equal to raw DRAM bandwidth.</p>
     <div class="foot-row">
       <span>fast_blurhash · MIT</span>
       <div>
