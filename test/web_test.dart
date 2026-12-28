@@ -30,6 +30,17 @@ void main() {
     expect(bmp[0], equals(0x42)); // 'B'
     expect(bmp[1], equals(0x4D)); // 'M'
     expect(bmp.length, equals(54 + 16 * 3 * 16));
+
+    for (final mode in BlurhashDecodeMode.values) {
+      final out = decodeBlurhashRgba(
+        blurhashString: hash,
+        width: 16,
+        height: 16,
+        enableCache: false,
+        mode: mode,
+      );
+      expect(out, equals(rgba));
+    }
   });
 
   test('encodes and runs async helpers on Web', () async {

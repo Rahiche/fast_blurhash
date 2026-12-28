@@ -10,6 +10,11 @@ const int fbhErrInvalidHash = -2;
 const int fbhErrBufferTooSmall = -3;
 const int fbhErrAlloc = -4;
 
+/// Native decode mode constants matching `src/fast_blurhash.h`.
+const int fbhModeStandard = 0;
+const int fbhModeSimdRemez = 1;
+const int fbhModeNyquist = 2;
+
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Pointer<ffi.Uint8>,
@@ -19,9 +24,10 @@ const int fbhErrAlloc = -4;
     ffi.Float,
     ffi.Pointer<ffi.Uint8>,
     ffi.Size,
+    ffi.Int32,
   )
->(symbol: 'fbh_decode_rgba', isLeaf: true)
-external int fbhDecodeRgba(
+>(symbol: 'fbh_decode_rgba_mode', isLeaf: true)
+external int fbhDecodeRgbaMode(
   ffi.Pointer<ffi.Uint8> blurhash,
   int blurhashLen,
   int width,
@@ -29,6 +35,7 @@ external int fbhDecodeRgba(
   double punch,
   ffi.Pointer<ffi.Uint8> outRgba,
   int outLen,
+  int mode,
 );
 
 @ffi.Native<
@@ -40,9 +47,10 @@ external int fbhDecodeRgba(
     ffi.Float,
     ffi.Pointer<ffi.Uint8>,
     ffi.Size,
+    ffi.Int32,
   )
->(symbol: 'fbh_decode_bmp', isLeaf: true)
-external int fbhDecodeBmp(
+>(symbol: 'fbh_decode_bmp_mode', isLeaf: true)
+external int fbhDecodeBmpMode(
   ffi.Pointer<ffi.Uint8> blurhash,
   int blurhashLen,
   int width,
@@ -50,6 +58,7 @@ external int fbhDecodeBmp(
   double punch,
   ffi.Pointer<ffi.Uint8> outBmp,
   int outLen,
+  int mode,
 );
 
 @ffi.Native<

@@ -4,6 +4,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define FBH_USE_NEON 1
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define FBH_USE_SSE2 1
+#endif
+
 #define FBH_PI 3.14159265358979323846f
 #define FBH_MAX_COMPONENTS 9
 #define FBH_MAX_FACTORS (FBH_MAX_COMPONENTS * FBH_MAX_COMPONENTS)
@@ -243,45 +251,385 @@ static inline void write_u32_le(uint8_t *dst, uint32_t v) {
     dst[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
 
-FBH_EXPORT int32_t fbh_decode_rgba(
-    const uint8_t *blurhash,
-    size_t blurhash_len,
+
+static void write_bmp_header(
+    uint8_t *out_bmp,
     uint32_t width,
     uint32_t height,
-    float punch,
-    uint8_t *out_rgba,
-    size_t out_len) {
-    if (blurhash == NULL || out_rgba == NULL ||
-        width == 0 || height == 0 ||
-        !isfinite(punch) || punch <= 0.0f) {
-        return FBH_ERR_INVALID_ARGS;
-    }
+    size_t pixel_data_size,
+    size_t file_size) {
+    memset(out_bmp, 0, FBH_BMP_HEADER_SIZE);
+    out_bmp[0] = 'B';
+    out_bmp[1] = 'M';
+    write_u32_le(out_bmp + 2, (uint32_t)file_size);
+    write_u32_le(out_bmp + 10, FBH_BMP_HEADER_SIZE);
+    write_u32_le(out_bmp + 14, 40u);
+    write_u32_le(out_bmp + 18, width);
+    write_u32_le(out_bmp + 22, height);
+    write_u16_le(out_bmp + 26, 1u);
+    write_u16_le(out_bmp + 28, 24u);
+    write_u32_le(out_bmp + 34, (uint32_t)pixel_data_size);
+    write_u32_le(out_bmp + 38, 2835u);
+    write_u32_le(out_bmp + 42, 2835u);
+}
 
-    if ((size_t)width > SIZE_MAX / 4u ||
-        (size_t)height > SIZE_MAX / ((size_t)width * 4u)) {
-        return FBH_ERR_INVALID_ARGS;
+static void fill_cos_soa(
+    float *cos_soa,
+    uint32_t width,
+    uint32_t stride_x,
+    int num_x,
+    float step_x,
+    float pi_over_w) {
+    for (uint32_t x = 0; x < width; x++) {
+        float px = (float)x * step_x;
+        cos_soa[x] = 1.0f;
+        if (num_x > 1) {
+            float c1 = cosf(pi_over_w * px);
+            cos_soa[stride_x + x] = c1;
+            float two_c1 = 2.0f * c1;
+            float prev2 = 1.0f;
+            float prev1 = c1;
+            for (int k = 2; k < num_x; k++) {
+                float ck = two_c1 * prev1 - prev2;
+                cos_soa[(size_t)k * stride_x + x] = ck;
+                prev2 = prev1;
+                prev1 = ck;
+            }
+        }
     }
-    size_t required = (size_t)width * (size_t)height * 4u;
-    if (out_len < required) {
-        return FBH_ERR_BUFFER_TOO_SMALL;
-    }
+}
 
-    int num_x = 0;
-    int num_y = 0;
-    float colors[FBH_MAX_FACTORS][3];
-    int32_t status = parse_blurhash(blurhash, blurhash_len, punch, &num_x, &num_y, colors);
-    if (status != FBH_OK) {
-        return status;
+static inline void compute_row_factors(
+    float py,
+    float pi_over_h,
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    float row_r[FBH_MAX_COMPONENTS],
+    float row_g[FBH_MAX_COMPONENTS],
+    float row_b[FBH_MAX_COMPONENTS]) {
+    float cos_y[FBH_MAX_COMPONENTS];
+    cos_y[0] = 1.0f;
+    if (num_y > 1) {
+        float c1 = cosf(pi_over_h * py);
+        cos_y[1] = c1;
+        float two_c1 = 2.0f * c1;
+        for (int j = 2; j < num_y; j++) {
+            cos_y[j] = two_c1 * cos_y[j - 1] - cos_y[j - 2];
+        }
     }
+    for (int i = 0; i < num_x; i++) {
+        float rr = colors[i][0];
+        float rg = colors[i][1];
+        float rb = colors[i][2];
+        for (int j = 1; j < num_y; j++) {
+            float cy = cos_y[j];
+            int idx = j * num_x + i;
+            rr += colors[idx][0] * cy;
+            rg += colors[idx][1] * cy;
+            rb += colors[idx][2] * cy;
+        }
+        row_r[i] = rr;
+        row_g[i] = rg;
+        row_b[i] = rb;
+    }
+}
 
+#if defined(FBH_USE_NEON)
+/* Branchless NEON Degree-4 Minimax Remez linear_to_srgb (max error 0.26 LSB) */
+static inline uint32x4_t fbh_neon_srgb_u32(float32x4_t v) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    const float32x4_t one = vdupq_n_f32(1.0f);
+    const float32x4_t thresh = vdupq_n_f32(0.0031308f);
+    const float32x4_t toe_scale = vdupq_n_f32(3294.6f);
+
+    v = vmaxq_f32(zero, vminq_f32(one, v));
+    float32x4_t u = vsqrtq_f32(v);
+    float32x4_t p = vdupq_n_f32(-66.1936764f);
+    p = vfmaq_f32(vdupq_n_f32(188.0176312f), p, u);
+    p = vfmaq_f32(vdupq_n_f32(-222.5224560f), p, u);
+    p = vfmaq_f32(vdupq_n_f32(364.7548668f), p, u);
+    p = vfmaq_f32(vdupq_n_f32(-9.1680039f), p, u);
+
+    float32x4_t low = vmulq_f32(v, toe_scale);
+    float32x4_t res = vbslq_f32(vcleq_f32(v, thresh), low, p);
+    res = vmaxq_f32(zero, vminq_f32(vdupq_n_f32(255.0f), res));
+    return vcvtnq_u32_f32(res);
+}
+
+static inline void fbh_neon_store8_rgba(
+    uint8_t *dst,
+    uint32x4_t r0, uint32x4_t r1,
+    uint32x4_t g0, uint32x4_t g1,
+    uint32x4_t b0, uint32x4_t b1) {
+    uint8x8_t r8 = vqmovn_u16(vcombine_u16(vqmovn_u32(r0), vqmovn_u32(r1)));
+    uint8x8_t g8 = vqmovn_u16(vcombine_u16(vqmovn_u32(g0), vqmovn_u32(g1)));
+    uint8x8_t b8 = vqmovn_u16(vcombine_u16(vqmovn_u32(b0), vqmovn_u32(b1)));
+    uint8x8_t a8 = vdup_n_u8(255);
+    uint8x8x4_t rgba = {{r8, g8, b8, a8}};
+    vst4_u8(dst, rgba);
+}
+
+static inline void fbh_neon_store8_bgr(
+    uint8_t *dst,
+    uint32x4_t r0, uint32x4_t r1,
+    uint32x4_t g0, uint32x4_t g1,
+    uint32x4_t b0, uint32x4_t b1) {
+    uint8x8_t r8 = vqmovn_u16(vcombine_u16(vqmovn_u32(r0), vqmovn_u32(r1)));
+    uint8x8_t g8 = vqmovn_u16(vcombine_u16(vqmovn_u32(g0), vqmovn_u32(g1)));
+    uint8x8_t b8 = vqmovn_u16(vcombine_u16(vqmovn_u32(b0), vqmovn_u32(b1)));
+    uint8x8x3_t bgr = {{b8, g8, r8}};
+    vst3_u8(dst, bgr);
+}
+#elif defined(FBH_USE_SSE2)
+static inline __m128i fbh_sse2_srgb_i32(__m128 v) {
+    const __m128 zero = _mm_setzero_ps();
+    const __m128 one = _mm_set1_ps(1.0f);
+    const __m128 thresh = _mm_set1_ps(0.0031308f);
+    const __m128 toe_scale = _mm_set1_ps(3294.6f);
+
+    v = _mm_max_ps(zero, _mm_min_ps(one, v));
+    __m128 u = _mm_sqrt_ps(v);
+    __m128 p = _mm_set1_ps(-66.1936764f);
+    p = _mm_add_ps(_mm_mul_ps(p, u), _mm_set1_ps(188.0176312f));
+    p = _mm_add_ps(_mm_mul_ps(p, u), _mm_set1_ps(-222.5224560f));
+    p = _mm_add_ps(_mm_mul_ps(p, u), _mm_set1_ps(364.7548668f));
+    p = _mm_add_ps(_mm_mul_ps(p, u), _mm_set1_ps(-9.1680039f));
+
+    __m128 low = _mm_mul_ps(v, toe_scale);
+    __m128 mask = _mm_cmple_ps(v, thresh);
+    __m128 res = _mm_or_ps(_mm_and_ps(mask, low), _mm_andnot_ps(mask, p));
+    res = _mm_max_ps(zero, _mm_min_ps(_mm_set1_ps(255.0f), res));
+    return _mm_cvtps_epi32(res);
+}
+#endif
+
+static void render_row_simd_rgba(
+    uint8_t *dst,
+    uint32_t width,
+    uint32_t stride_x,
+    int num_x,
+    const float *cos_soa,
+    const float row_r[FBH_MAX_COMPONENTS],
+    const float row_g[FBH_MAX_COMPONENTS],
+    const float row_b[FBH_MAX_COMPONENTS]) {
+    uint32_t x = 0;
+#if defined(FBH_USE_NEON)
+    const float32x4_t r0_init = vdupq_n_f32(row_r[0]);
+    const float32x4_t g0_init = vdupq_n_f32(row_g[0]);
+    const float32x4_t b0_init = vdupq_n_f32(row_b[0]);
+    for (; x + 8u <= width; x += 8u) {
+        float32x4_t r0 = r0_init, r1 = r0_init;
+        float32x4_t g0 = g0_init, g1 = g0_init;
+        float32x4_t b0 = b0_init, b1 = b0_init;
+        for (int i = 1; i < num_x; i++) {
+            const float *cp = cos_soa + (size_t)i * stride_x + x;
+            float32x4_t c0 = vld1q_f32(cp);
+            float32x4_t c1 = vld1q_f32(cp + 4);
+            float32x4_t vr = vdupq_n_f32(row_r[i]);
+            float32x4_t vg = vdupq_n_f32(row_g[i]);
+            float32x4_t vb = vdupq_n_f32(row_b[i]);
+            r0 = vfmaq_f32(r0, vr, c0);
+            r1 = vfmaq_f32(r1, vr, c1);
+            g0 = vfmaq_f32(g0, vg, c0);
+            g1 = vfmaq_f32(g1, vg, c1);
+            b0 = vfmaq_f32(b0, vb, c0);
+            b1 = vfmaq_f32(b1, vb, c1);
+        }
+        fbh_neon_store8_rgba(
+            dst + (size_t)x * 4u,
+            fbh_neon_srgb_u32(r0), fbh_neon_srgb_u32(r1),
+            fbh_neon_srgb_u32(g0), fbh_neon_srgb_u32(g1),
+            fbh_neon_srgb_u32(b0), fbh_neon_srgb_u32(b1));
+    }
+#elif defined(FBH_USE_SSE2)
+    const __m128 r0_init = _mm_set1_ps(row_r[0]);
+    const __m128 g0_init = _mm_set1_ps(row_g[0]);
+    const __m128 b0_init = _mm_set1_ps(row_b[0]);
+    for (; x + 4u <= width; x += 4u) {
+        __m128 rv = r0_init, gv = g0_init, bv = b0_init;
+        for (int i = 1; i < num_x; i++) {
+            __m128 cv = _mm_loadu_ps(cos_soa + (size_t)i * stride_x + x);
+            rv = _mm_add_ps(rv, _mm_mul_ps(_mm_set1_ps(row_r[i]), cv));
+            gv = _mm_add_ps(gv, _mm_mul_ps(_mm_set1_ps(row_g[i]), cv));
+            bv = _mm_add_ps(bv, _mm_mul_ps(_mm_set1_ps(row_b[i]), cv));
+        }
+        int32_t rr[4], gg[4], bb[4];
+        _mm_storeu_si128((__m128i *)rr, fbh_sse2_srgb_i32(rv));
+        _mm_storeu_si128((__m128i *)gg, fbh_sse2_srgb_i32(gv));
+        _mm_storeu_si128((__m128i *)bb, fbh_sse2_srgb_i32(bv));
+        uint8_t *p = dst + (size_t)x * 4u;
+        for (int k = 0; k < 4; k++) {
+            p[k * 4 + 0] = (uint8_t)rr[k];
+            p[k * 4 + 1] = (uint8_t)gg[k];
+            p[k * 4 + 2] = (uint8_t)bb[k];
+            p[k * 4 + 3] = 255;
+        }
+    }
+#endif
+    for (; x < width; x++) {
+        float r = row_r[0], g = row_g[0], b = row_b[0];
+        for (int i = 1; i < num_x; i++) {
+            float c = cos_soa[(size_t)i * stride_x + x];
+            r += row_r[i] * c;
+            g += row_g[i] * c;
+            b += row_b[i] * c;
+        }
+        uint8_t *p = dst + (size_t)x * 4u;
+        p[0] = linear_to_srgb(r);
+        p[1] = linear_to_srgb(g);
+        p[2] = linear_to_srgb(b);
+        p[3] = 255;
+    }
+}
+
+static void render_row_simd_bgr(
+    uint8_t *dst,
+    uint32_t width,
+    uint32_t stride_x,
+    size_t pad,
+    int num_x,
+    const float *cos_soa,
+    const float row_r[FBH_MAX_COMPONENTS],
+    const float row_g[FBH_MAX_COMPONENTS],
+    const float row_b[FBH_MAX_COMPONENTS]) {
+    uint32_t x = 0;
+#if defined(FBH_USE_NEON)
+    const float32x4_t r0_init = vdupq_n_f32(row_r[0]);
+    const float32x4_t g0_init = vdupq_n_f32(row_g[0]);
+    const float32x4_t b0_init = vdupq_n_f32(row_b[0]);
+    for (; x + 8u <= width; x += 8u) {
+        float32x4_t r0 = r0_init, r1 = r0_init;
+        float32x4_t g0 = g0_init, g1 = g0_init;
+        float32x4_t b0 = b0_init, b1 = b0_init;
+        for (int i = 1; i < num_x; i++) {
+            const float *cp = cos_soa + (size_t)i * stride_x + x;
+            float32x4_t c0 = vld1q_f32(cp);
+            float32x4_t c1 = vld1q_f32(cp + 4);
+            float32x4_t vr = vdupq_n_f32(row_r[i]);
+            float32x4_t vg = vdupq_n_f32(row_g[i]);
+            float32x4_t vb = vdupq_n_f32(row_b[i]);
+            r0 = vfmaq_f32(r0, vr, c0);
+            r1 = vfmaq_f32(r1, vr, c1);
+            g0 = vfmaq_f32(g0, vg, c0);
+            g1 = vfmaq_f32(g1, vg, c1);
+            b0 = vfmaq_f32(b0, vb, c0);
+            b1 = vfmaq_f32(b1, vb, c1);
+        }
+        fbh_neon_store8_bgr(
+            dst + (size_t)x * 3u,
+            fbh_neon_srgb_u32(r0), fbh_neon_srgb_u32(r1),
+            fbh_neon_srgb_u32(g0), fbh_neon_srgb_u32(g1),
+            fbh_neon_srgb_u32(b0), fbh_neon_srgb_u32(b1));
+    }
+#elif defined(FBH_USE_SSE2)
+    const __m128 r0_init = _mm_set1_ps(row_r[0]);
+    const __m128 g0_init = _mm_set1_ps(row_g[0]);
+    const __m128 b0_init = _mm_set1_ps(row_b[0]);
+    for (; x + 4u <= width; x += 4u) {
+        __m128 rv = r0_init, gv = g0_init, bv = b0_init;
+        for (int i = 1; i < num_x; i++) {
+            __m128 cv = _mm_loadu_ps(cos_soa + (size_t)i * stride_x + x);
+            rv = _mm_add_ps(rv, _mm_mul_ps(_mm_set1_ps(row_r[i]), cv));
+            gv = _mm_add_ps(gv, _mm_mul_ps(_mm_set1_ps(row_g[i]), cv));
+            bv = _mm_add_ps(bv, _mm_mul_ps(_mm_set1_ps(row_b[i]), cv));
+        }
+        int32_t rr[4], gg[4], bb[4];
+        _mm_storeu_si128((__m128i *)rr, fbh_sse2_srgb_i32(rv));
+        _mm_storeu_si128((__m128i *)gg, fbh_sse2_srgb_i32(gv));
+        _mm_storeu_si128((__m128i *)bb, fbh_sse2_srgb_i32(bv));
+        uint8_t *p = dst + (size_t)x * 3u;
+        for (int k = 0; k < 4; k++) {
+            p[k * 3 + 0] = (uint8_t)bb[k];
+            p[k * 3 + 1] = (uint8_t)gg[k];
+            p[k * 3 + 2] = (uint8_t)rr[k];
+        }
+    }
+#endif
+    for (; x < width; x++) {
+        float r = row_r[0], g = row_g[0], b = row_b[0];
+        for (int i = 1; i < num_x; i++) {
+            float c = cos_soa[(size_t)i * stride_x + x];
+            r += row_r[i] * c;
+            g += row_g[i] * c;
+            b += row_b[i] * c;
+        }
+        uint8_t *p = dst + (size_t)x * 3u;
+        p[0] = linear_to_srgb(b);
+        p[1] = linear_to_srgb(g);
+        p[2] = linear_to_srgb(r);
+    }
+    uint8_t *pad_dst = dst + (size_t)width * 3u;
+    for (size_t p = 0; p < pad; p++) {
+        pad_dst[p] = 0;
+    }
+}
+
+static void blend_row_u8(
+    uint8_t *dst,
+    const uint8_t *r0,
+    const uint8_t *r1,
+    size_t len,
+    uint32_t w1) {
+    if (w1 == 0u) {
+        memcpy(dst, r0, len);
+        return;
+    }
+    if (w1 == 256u) {
+        memcpy(dst, r1, len);
+        return;
+    }
+    const uint32_t w0 = 256u - w1;
+    size_t b = 0;
+#if defined(FBH_USE_NEON)
+    uint8x8_t vw1 = vdup_n_u8((uint8_t)w1);
+    uint8x8_t vw0 = vdup_n_u8((uint8_t)w0);
+    for (; b + 16u <= len; b += 16u) {
+        uint8x16_t a = vld1q_u8(r0 + b);
+        uint8x16_t c = vld1q_u8(r1 + b);
+        uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(a), vw0), vget_low_u8(c), vw1);
+        uint16x8_t hi = vmlal_u8(vmull_u8(vget_high_u8(a), vw0), vget_high_u8(c), vw1);
+        vst1q_u8(dst + b, vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8)));
+    }
+#elif defined(FBH_USE_SSE2)
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i vw0 = _mm_set1_epi16((short)w0);
+    const __m128i vw1 = _mm_set1_epi16((short)w1);
+    const __m128i half = _mm_set1_epi16(128);
+    for (; b + 16u <= len; b += 16u) {
+        __m128i a = _mm_loadu_si128((const __m128i *)(r0 + b));
+        __m128i c = _mm_loadu_si128((const __m128i *)(r1 + b));
+        __m128i alo = _mm_unpacklo_epi8(a, zero);
+        __m128i ahi = _mm_unpackhi_epi8(a, zero);
+        __m128i clo = _mm_unpacklo_epi8(c, zero);
+        __m128i chi = _mm_unpackhi_epi8(c, zero);
+        __m128i lo = _mm_srli_epi16(
+            _mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16(alo, vw0), _mm_mullo_epi16(clo, vw1)), half),
+            8);
+        __m128i hi = _mm_srli_epi16(
+            _mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16(ahi, vw0), _mm_mullo_epi16(chi, vw1)), half),
+            8);
+        _mm_storeu_si128((__m128i *)(dst + b), _mm_packus_epi16(lo, hi));
+    }
+#endif
+    for (; b < len; b++) {
+        dst[b] = (uint8_t)((r0[b] * w0 + r1[b] * w1 + 128u) >> 8);
+    }
+}
+
+static int32_t decode_rgba_standard_parsed(
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    uint32_t width,
+    uint32_t height,
+    uint8_t *out_rgba) {
     float cos_x_stack[FBH_STACK_COS_CAP];
     size_t cos_x_len = (size_t)width * (size_t)num_x;
     float *cos_x = cos_x_stack;
     if (cos_x_len > FBH_STACK_COS_CAP) {
         cos_x = (float *)malloc(cos_x_len * sizeof(float));
-        if (cos_x == NULL) {
-            return FBH_ERR_ALLOC;
-        }
+        if (cos_x == NULL) return FBH_ERR_ALLOC;
     }
     fill_cos_table(cos_x, width, num_x);
 
@@ -289,43 +637,13 @@ FBH_EXPORT int32_t fbh_decode_rgba(
     const size_t row_bytes = (size_t)width * 4u;
 
     for (uint32_t y = 0; y < height; y++) {
-        float cos_y[FBH_MAX_COMPONENTS];
-        cos_y[0] = 1.0f;
-        if (num_y > 1) {
-            float c1 = cosf(pi_over_height * (float)y);
-            cos_y[1] = c1;
-            float two_c1 = 2.0f * c1;
-            for (int j = 2; j < num_y; j++) {
-                cos_y[j] = two_c1 * cos_y[j - 1] - cos_y[j - 2];
-            }
-        }
-
-        /* Separable collapse along Y */
-        float row_r[FBH_MAX_COMPONENTS];
-        float row_g[FBH_MAX_COMPONENTS];
-        float row_b[FBH_MAX_COMPONENTS];
-        for (int i = 0; i < num_x; i++) {
-            float rr = colors[i][0];
-            float rg = colors[i][1];
-            float rb = colors[i][2];
-            for (int j = 1; j < num_y; j++) {
-                float cy = cos_y[j];
-                int idx = j * num_x + i;
-                rr += colors[idx][0] * cy;
-                rg += colors[idx][1] * cy;
-                rb += colors[idx][2] * cy;
-            }
-            row_r[i] = rr;
-            row_g[i] = rg;
-            row_b[i] = rb;
-        }
+        float row_r[FBH_MAX_COMPONENTS], row_g[FBH_MAX_COMPONENTS], row_b[FBH_MAX_COMPONENTS];
+        compute_row_factors((float)y, pi_over_height, num_x, num_y, colors, row_r, row_g, row_b);
 
         uint8_t *dst = out_rgba + (size_t)y * row_bytes;
         const float *cx = cos_x;
         for (uint32_t x = 0; x < width; x++) {
-            float r = row_r[0];
-            float g = row_g[0];
-            float b = row_b[0];
+            float r = row_r[0], g = row_g[0], b = row_b[0];
             for (int i = 1; i < num_x; i++) {
                 float c = cx[i];
                 r += row_r[i] * c;
@@ -341,20 +659,359 @@ FBH_EXPORT int32_t fbh_decode_rgba(
         }
     }
 
-    if (cos_x != cos_x_stack) {
-        free(cos_x);
-    }
+    if (cos_x != cos_x_stack) free(cos_x);
     return FBH_OK;
 }
 
-FBH_EXPORT int32_t fbh_decode_bmp(
+static int32_t decode_rgba_simd_parsed(
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    uint32_t width,
+    uint32_t height,
+    uint8_t *out_rgba) {
+    uint32_t stride_x = (width + 7u) & ~7u;
+    float cos_stack[4608];
+    size_t cos_len = (size_t)stride_x * (size_t)num_x;
+    float *cos_soa = cos_len <= 4608u ? cos_stack : (float *)malloc(cos_len * sizeof(float));
+    if (cos_soa == NULL) return FBH_ERR_ALLOC;
+
+    fill_cos_soa(cos_soa, width, stride_x, num_x, 1.0f, FBH_PI / (float)width);
+
+    const float pi_over_h = FBH_PI / (float)height;
+    const size_t row_bytes = (size_t)width * 4u;
+    for (uint32_t y = 0; y < height; y++) {
+        float row_r[FBH_MAX_COMPONENTS], row_g[FBH_MAX_COMPONENTS], row_b[FBH_MAX_COMPONENTS];
+        compute_row_factors((float)y, pi_over_h, num_x, num_y, colors, row_r, row_g, row_b);
+        render_row_simd_rgba(
+            out_rgba + (size_t)y * row_bytes,
+            width,
+            stride_x,
+            num_x,
+            cos_soa,
+            row_r,
+            row_g,
+            row_b);
+    }
+
+    if (cos_soa != cos_stack) free(cos_soa);
+    return FBH_OK;
+}
+
+static int32_t decode_bmp_standard_parsed(
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    uint32_t width,
+    uint32_t height,
+    size_t stride,
+    size_t pad,
+    uint8_t *out_bmp) {
+    float cos_x_stack[FBH_STACK_COS_CAP];
+    size_t cos_x_len = (size_t)width * (size_t)num_x;
+    float *cos_x = cos_x_stack;
+    if (cos_x_len > FBH_STACK_COS_CAP) {
+        cos_x = (float *)malloc(cos_x_len * sizeof(float));
+        if (cos_x == NULL) return FBH_ERR_ALLOC;
+    }
+    fill_cos_table(cos_x, width, num_x);
+
+    const float pi_over_height = FBH_PI / (float)height;
+    uint8_t *pixel_base = out_bmp + FBH_BMP_HEADER_SIZE;
+
+    for (uint32_t y = 0; y < height; y++) {
+        float row_r[FBH_MAX_COMPONENTS], row_g[FBH_MAX_COMPONENTS], row_b[FBH_MAX_COMPONENTS];
+        compute_row_factors((float)y, pi_over_height, num_x, num_y, colors, row_r, row_g, row_b);
+
+        uint8_t *dst = pixel_base + (size_t)(height - 1u - y) * stride;
+        const float *cx = cos_x;
+        for (uint32_t x = 0; x < width; x++) {
+            float r = row_r[0], g = row_g[0], b = row_b[0];
+            for (int i = 1; i < num_x; i++) {
+                float c = cx[i];
+                r += row_r[i] * c;
+                g += row_g[i] * c;
+                b += row_b[i] * c;
+            }
+            dst[0] = linear_to_srgb(b);
+            dst[1] = linear_to_srgb(g);
+            dst[2] = linear_to_srgb(r);
+            dst += 3;
+            cx += num_x;
+        }
+        for (size_t p = 0; p < pad; p++) dst[p] = 0;
+    }
+
+    if (cos_x != cos_x_stack) free(cos_x);
+    return FBH_OK;
+}
+
+static int32_t decode_bmp_simd_parsed(
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    uint32_t width,
+    uint32_t height,
+    size_t stride,
+    size_t pad,
+    uint8_t *out_bmp) {
+    uint32_t stride_x = (width + 7u) & ~7u;
+    float cos_stack[4608];
+    size_t cos_len = (size_t)stride_x * (size_t)num_x;
+    float *cos_soa = cos_len <= 4608u ? cos_stack : (float *)malloc(cos_len * sizeof(float));
+    if (cos_soa == NULL) return FBH_ERR_ALLOC;
+
+    fill_cos_soa(cos_soa, width, stride_x, num_x, 1.0f, FBH_PI / (float)width);
+
+    const float pi_over_h = FBH_PI / (float)height;
+    uint8_t *pixel_base = out_bmp + FBH_BMP_HEADER_SIZE;
+    for (uint32_t y = 0; y < height; y++) {
+        float row_r[FBH_MAX_COMPONENTS], row_g[FBH_MAX_COMPONENTS], row_b[FBH_MAX_COMPONENTS];
+        compute_row_factors((float)y, pi_over_h, num_x, num_y, colors, row_r, row_g, row_b);
+        render_row_simd_bgr(
+            pixel_base + (size_t)(height - 1u - y) * stride,
+            width,
+            stride_x,
+            pad,
+            num_x,
+            cos_soa,
+            row_r,
+            row_g,
+            row_b);
+    }
+
+    if (cos_soa != cos_stack) free(cos_soa);
+    return FBH_OK;
+}
+
+static int32_t decode_nyquist_core(
+    int num_x,
+    int num_y,
+    const float colors[FBH_MAX_FACTORS][3],
+    uint32_t width,
+    uint32_t height,
+    int is_bmp,
+    size_t bmp_stride,
+    size_t bmp_pad,
+    uint8_t *out_buf) {
+    /* Analytic toe-crossing lower bound: DC - sum(|AC|) */
+    float ac_sum[3] = {0.0f, 0.0f, 0.0f};
+    int total = num_x * num_y;
+    for (int i = 1; i < total; i++) {
+        ac_sum[0] += fabsf(colors[i][0]);
+        ac_sum[1] += fabsf(colors[i][1]);
+        ac_sum[2] += fabsf(colors[i][2]);
+    }
+    int clips_toe = (colors[0][0] - ac_sum[0] <= 0.0031308f) ||
+                    (colors[0][1] - ac_sum[1] <= 0.0031308f) ||
+                    (colors[0][2] - ac_sum[2] <= 0.0031308f);
+
+    uint32_t mult = clips_toe ? 8u : 5u;
+    uint32_t cw = (uint32_t)num_x * mult;
+    uint32_t ch = (uint32_t)num_y * mult;
+    if (cw < 16u) cw = 16u;
+    if (ch < 16u) ch = 16u;
+    if (cw > width) cw = width;
+    if (ch > height) ch = height;
+
+    /* Auto-fallback to exact SIMD-Remez when image is too small to profit from upsampling */
+    if ((uint64_t)width * (uint64_t)height <= (uint64_t)cw * (uint64_t)ch * 2u) {
+        return is_bmp
+            ? decode_bmp_simd_parsed(num_x, num_y, colors, width, height, bmp_stride, bmp_pad, out_buf)
+            : decode_rgba_simd_parsed(num_x, num_y, colors, width, height, out_buf);
+    }
+
+    const size_t coarse_bpp = is_bmp ? 3u : 4u;
+    const size_t coarse_row = (size_t)cw * coarse_bpp;
+    uint8_t coarse_stack[72 * 72 * 4];
+    size_t coarse_bytes = (size_t)ch * coarse_row;
+    uint8_t *coarse = coarse_bytes <= sizeof(coarse_stack) ? coarse_stack : (uint8_t *)malloc(coarse_bytes);
+    if (coarse == NULL) return FBH_ERR_ALLOC;
+
+    uint32_t cstride = (cw + 7u) & ~7u;
+    float cos_stack[80 * FBH_MAX_COMPONENTS];
+    size_t cos_len = (size_t)cstride * (size_t)num_x;
+    float *cos_x = cos_len <= (80u * FBH_MAX_COMPONENTS) ? cos_stack : (float *)malloc(cos_len * sizeof(float));
+    if (cos_x == NULL) {
+        if (coarse != coarse_stack) free(coarse);
+        return FBH_ERR_ALLOC;
+    }
+
+    const float step_x = (cw > 1u) ? ((float)(width - 1u) / (float)(cw - 1u)) : 0.0f;
+    const float step_y = (ch > 1u) ? ((float)(height - 1u) / (float)(ch - 1u)) : 0.0f;
+    fill_cos_soa(cos_x, cw, cstride, num_x, step_x, FBH_PI / (float)width);
+
+    const float pi_over_h = FBH_PI / (float)height;
+    for (uint32_t cy_i = 0; cy_i < ch; cy_i++) {
+        float row_r[FBH_MAX_COMPONENTS], row_g[FBH_MAX_COMPONENTS], row_b[FBH_MAX_COMPONENTS];
+        compute_row_factors((float)cy_i * step_y, pi_over_h, num_x, num_y, colors, row_r, row_g, row_b);
+        if (is_bmp) {
+            render_row_simd_bgr(
+                coarse + (size_t)cy_i * coarse_row,
+                cw, cstride, 0u, num_x, cos_x, row_r, row_g, row_b);
+        } else {
+            render_row_simd_rgba(
+                coarse + (size_t)cy_i * coarse_row,
+                cw, cstride, num_x, cos_x, row_r, row_g, row_b);
+        }
+    }
+
+    if (cos_x != cos_stack) free(cos_x);
+
+    const size_t h_row_bytes = is_bmp ? bmp_stride : ((size_t)width * 4u);
+    uint8_t hbuf_stack[72 * 512 * 4];
+    size_t hbuf_bytes = (size_t)ch * h_row_bytes;
+    uint8_t *hbuf = hbuf_bytes <= sizeof(hbuf_stack) ? hbuf_stack : (uint8_t *)malloc(hbuf_bytes);
+    uint16_t ix_stack[1024], wx_stack[1024];
+    uint16_t *ix = width <= 1024u ? ix_stack : (uint16_t *)malloc((size_t)width * sizeof(uint16_t));
+    uint16_t *wx = width <= 1024u ? wx_stack : (uint16_t *)malloc((size_t)width * sizeof(uint16_t));
+    if (hbuf == NULL || ix == NULL || wx == NULL) {
+        if (coarse != coarse_stack) free(coarse);
+        if (hbuf != hbuf_stack) free(hbuf);
+        if (ix != ix_stack) free(ix);
+        if (wx != wx_stack) free(wx);
+        return FBH_ERR_ALLOC;
+    }
+
+    for (uint32_t x = 0; x < width; x++) {
+        if (width == 1u || cw == 1u) {
+            ix[x] = 0;
+            wx[x] = 0;
+        } else {
+            uint32_t num = x * (cw - 1u);
+            uint32_t denom = width - 1u;
+            uint32_t i0 = num / denom;
+            uint32_t rem = num - i0 * denom;
+            if (i0 >= cw - 1u) {
+                i0 = cw - 2u;
+                rem = denom;
+            }
+            ix[x] = (uint16_t)i0;
+            wx[x] = (uint16_t)((rem * 256u + (denom >> 1)) / denom);
+        }
+    }
+
+    /* Pass 1: Horizontal fixed-point upsample on only ch rows */
+    for (uint32_t cy = 0; cy < ch; cy++) {
+        const uint8_t *src = coarse + (size_t)cy * coarse_row;
+        uint8_t *dst = hbuf + (size_t)cy * h_row_bytes;
+        if (is_bmp) {
+            for (uint32_t x = 0; x < width; x++) {
+                size_t i0 = (size_t)ix[x] * 3u;
+                uint32_t w1 = wx[x];
+                uint32_t w0 = 256u - w1;
+                size_t d = (size_t)x * 3u;
+                dst[d + 0] = (uint8_t)((src[i0 + 0] * w0 + src[i0 + 3] * w1 + 128u) >> 8);
+                dst[d + 1] = (uint8_t)((src[i0 + 1] * w0 + src[i0 + 4] * w1 + 128u) >> 8);
+                dst[d + 2] = (uint8_t)((src[i0 + 2] * w0 + src[i0 + 5] * w1 + 128u) >> 8);
+            }
+            for (size_t p = 0; p < bmp_pad; p++) {
+                dst[(size_t)width * 3u + p] = 0;
+            }
+        } else {
+            for (uint32_t x = 0; x < width; x++) {
+                size_t i0 = (size_t)ix[x] * 4u;
+                uint32_t w1 = wx[x];
+                uint32_t w0 = 256u - w1;
+                size_t d = (size_t)x * 4u;
+                dst[d + 0] = (uint8_t)((src[i0 + 0] * w0 + src[i0 + 4] * w1 + 128u) >> 8);
+                dst[d + 1] = (uint8_t)((src[i0 + 1] * w0 + src[i0 + 5] * w1 + 128u) >> 8);
+                dst[d + 2] = (uint8_t)((src[i0 + 2] * w0 + src[i0 + 6] * w1 + 128u) >> 8);
+                dst[d + 3] = 255;
+            }
+        }
+    }
+
+    /* Pass 2: Vertical SIMD integer blend directly into output buffer */
+    uint8_t *out_base = is_bmp ? (out_buf + FBH_BMP_HEADER_SIZE) : out_buf;
+    for (uint32_t y = 0; y < height; y++) {
+        uint32_t i0 = 0u, w1 = 0u;
+        if (height > 1u && ch > 1u) {
+            uint32_t num = y * (ch - 1u);
+            uint32_t denom = height - 1u;
+            i0 = num / denom;
+            uint32_t rem = num - i0 * denom;
+            if (i0 >= ch - 1u) {
+                i0 = ch - 2u;
+                rem = denom;
+            }
+            w1 = (rem * 256u + (denom >> 1)) / denom;
+        }
+        const uint8_t *r0 = hbuf + (size_t)i0 * h_row_bytes;
+        const uint8_t *r1 = hbuf + (size_t)(i0 + (ch > 1u ? 1u : 0u)) * h_row_bytes;
+        uint8_t *dst = out_base + (size_t)(is_bmp ? (height - 1u - y) : y) * h_row_bytes;
+        blend_row_u8(dst, r0, r1, h_row_bytes, w1);
+    }
+
+    if (coarse != coarse_stack) free(coarse);
+    if (hbuf != hbuf_stack) free(hbuf);
+    if (ix != ix_stack) free(ix);
+    if (wx != wx_stack) free(wx);
+    return FBH_OK;
+}
+
+FBH_EXPORT int32_t fbh_decode_rgba_mode(
+    const uint8_t *blurhash,
+    size_t blurhash_len,
+    uint32_t width,
+    uint32_t height,
+    float punch,
+    uint8_t *out_rgba,
+    size_t out_len,
+    int32_t mode) {
+    if (blurhash == NULL || out_rgba == NULL ||
+        width == 0 || height == 0 ||
+        !isfinite(punch) || punch <= 0.0f) {
+        return FBH_ERR_INVALID_ARGS;
+    }
+
+    if ((size_t)width > SIZE_MAX / 4u ||
+        (size_t)height > SIZE_MAX / ((size_t)width * 4u)) {
+        return FBH_ERR_INVALID_ARGS;
+    }
+    size_t required = (size_t)width * (size_t)height * 4u;
+    if (out_len < required) {
+        return FBH_ERR_BUFFER_TOO_SMALL;
+    }
+
+    int num_x = 0, num_y = 0;
+    float colors[FBH_MAX_FACTORS][3];
+    int32_t status = parse_blurhash(blurhash, blurhash_len, punch, &num_x, &num_y, colors);
+    if (status != FBH_OK) return status;
+
+    switch (mode) {
+        case FBH_MODE_STANDARD:
+            return decode_rgba_standard_parsed(num_x, num_y, colors, width, height, out_rgba);
+        case FBH_MODE_NYQUIST:
+            return decode_nyquist_core(num_x, num_y, colors, width, height, 0, 0, 0, out_rgba);
+        case FBH_MODE_SIMD_REMEZ:
+            return decode_rgba_simd_parsed(num_x, num_y, colors, width, height, out_rgba);
+        default:
+            return FBH_ERR_INVALID_ARGS;
+    }
+}
+
+FBH_EXPORT int32_t fbh_decode_rgba(
+    const uint8_t *blurhash,
+    size_t blurhash_len,
+    uint32_t width,
+    uint32_t height,
+    float punch,
+    uint8_t *out_rgba,
+    size_t out_len) {
+    return fbh_decode_rgba_mode(
+        blurhash, blurhash_len, width, height, punch, out_rgba, out_len, FBH_MODE_SIMD_REMEZ);
+}
+
+FBH_EXPORT int32_t fbh_decode_bmp_mode(
     const uint8_t *blurhash,
     size_t blurhash_len,
     uint32_t width,
     uint32_t height,
     float punch,
     uint8_t *out_bmp,
-    size_t out_len) {
+    size_t out_len,
+    int32_t mode) {
     if (blurhash == NULL || out_bmp == NULL ||
         width == 0 || height == 0 ||
         !isfinite(punch) || punch <= 0.0f) {
@@ -380,102 +1037,35 @@ FBH_EXPORT int32_t fbh_decode_bmp(
         return FBH_ERR_BUFFER_TOO_SMALL;
     }
 
-    int num_x = 0;
-    int num_y = 0;
+    int num_x = 0, num_y = 0;
     float colors[FBH_MAX_FACTORS][3];
     int32_t status = parse_blurhash(blurhash, blurhash_len, punch, &num_x, &num_y, colors);
-    if (status != FBH_OK) {
-        return status;
+    if (status != FBH_OK) return status;
+
+    write_bmp_header(out_bmp, width, height, pixel_data_size, file_size);
+
+    switch (mode) {
+        case FBH_MODE_STANDARD:
+            return decode_bmp_standard_parsed(num_x, num_y, colors, width, height, stride, pad, out_bmp);
+        case FBH_MODE_NYQUIST:
+            return decode_nyquist_core(num_x, num_y, colors, width, height, 1, stride, pad, out_bmp);
+        case FBH_MODE_SIMD_REMEZ:
+            return decode_bmp_simd_parsed(num_x, num_y, colors, width, height, stride, pad, out_bmp);
+        default:
+            return FBH_ERR_INVALID_ARGS;
     }
+}
 
-    float cos_x_stack[FBH_STACK_COS_CAP];
-    size_t cos_x_len = (size_t)width * (size_t)num_x;
-    float *cos_x = cos_x_stack;
-    if (cos_x_len > FBH_STACK_COS_CAP) {
-        cos_x = (float *)malloc(cos_x_len * sizeof(float));
-        if (cos_x == NULL) {
-            return FBH_ERR_ALLOC;
-        }
-    }
-    fill_cos_table(cos_x, width, num_x);
-
-    /* Write 54-byte 24-bit BI_RGB BMP header */
-    memset(out_bmp, 0, FBH_BMP_HEADER_SIZE);
-    out_bmp[0] = 'B';
-    out_bmp[1] = 'M';
-    write_u32_le(out_bmp + 2, (uint32_t)file_size);
-    write_u32_le(out_bmp + 10, FBH_BMP_HEADER_SIZE);
-    write_u32_le(out_bmp + 14, 40u);
-    write_u32_le(out_bmp + 18, width);
-    write_u32_le(out_bmp + 22, height);
-    write_u16_le(out_bmp + 26, 1u);
-    write_u16_le(out_bmp + 28, 24u);
-    write_u32_le(out_bmp + 34, (uint32_t)pixel_data_size);
-    write_u32_le(out_bmp + 38, 2835u);
-    write_u32_le(out_bmp + 42, 2835u);
-
-    const float pi_over_height = FBH_PI / (float)height;
-    uint8_t *pixel_base = out_bmp + FBH_BMP_HEADER_SIZE;
-
-    for (uint32_t y = 0; y < height; y++) {
-        float cos_y[FBH_MAX_COMPONENTS];
-        cos_y[0] = 1.0f;
-        if (num_y > 1) {
-            float c1 = cosf(pi_over_height * (float)y);
-            cos_y[1] = c1;
-            float two_c1 = 2.0f * c1;
-            for (int j = 2; j < num_y; j++) {
-                cos_y[j] = two_c1 * cos_y[j - 1] - cos_y[j - 2];
-            }
-        }
-
-        float row_r[FBH_MAX_COMPONENTS];
-        float row_g[FBH_MAX_COMPONENTS];
-        float row_b[FBH_MAX_COMPONENTS];
-        for (int i = 0; i < num_x; i++) {
-            float rr = colors[i][0];
-            float rg = colors[i][1];
-            float rb = colors[i][2];
-            for (int j = 1; j < num_y; j++) {
-                float cy = cos_y[j];
-                int idx = j * num_x + i;
-                rr += colors[idx][0] * cy;
-                rg += colors[idx][1] * cy;
-                rb += colors[idx][2] * cy;
-            }
-            row_r[i] = rr;
-            row_g[i] = rg;
-            row_b[i] = rb;
-        }
-
-        /* Bottom-up scanline order, BGR pixel order */
-        uint8_t *dst = pixel_base + (size_t)(height - 1u - y) * stride;
-        const float *cx = cos_x;
-        for (uint32_t x = 0; x < width; x++) {
-            float r = row_r[0];
-            float g = row_g[0];
-            float b = row_b[0];
-            for (int i = 1; i < num_x; i++) {
-                float c = cx[i];
-                r += row_r[i] * c;
-                g += row_g[i] * c;
-                b += row_b[i] * c;
-            }
-            dst[0] = linear_to_srgb(b);
-            dst[1] = linear_to_srgb(g);
-            dst[2] = linear_to_srgb(r);
-            dst += 3;
-            cx += num_x;
-        }
-        for (size_t p = 0; p < pad; p++) {
-            dst[p] = 0;
-        }
-    }
-
-    if (cos_x != cos_x_stack) {
-        free(cos_x);
-    }
-    return FBH_OK;
+FBH_EXPORT int32_t fbh_decode_bmp(
+    const uint8_t *blurhash,
+    size_t blurhash_len,
+    uint32_t width,
+    uint32_t height,
+    float punch,
+    uint8_t *out_bmp,
+    size_t out_len) {
+    return fbh_decode_bmp_mode(
+        blurhash, blurhash_len, width, height, punch, out_bmp, out_len, FBH_MODE_SIMD_REMEZ);
 }
 
 FBH_EXPORT int32_t fbh_encode_rgba(

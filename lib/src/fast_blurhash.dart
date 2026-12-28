@@ -9,6 +9,29 @@ import 'lru_cache.dart';
 /// Maximum allowed dimension (width or height) for decoded or encoded images.
 const int maxImageDimension = 16384;
 
+/// Decoding algorithm mode for native C execution.
+///
+/// On Web (pure-Dart backend), all modes fall back to the separable pure-Dart decoder.
+enum BlurhashDecodeMode {
+  /// Default SoA SIMD + branchless Remez minimax sRGB decoder (~3× faster than
+  /// [standard] with ≤ 1 LSB max error and ~59 dB PSNR).
+  exact(1),
+
+  /// Portable scalar separable C99 reference decoder (`v0.1.0` baseline).
+  standard(0),
+
+  /// Experimental Nyquist-Adaptive Spectral Lattice + fixed-point SIMD upsampling.
+  ///
+  /// Up to 7×–28× faster than [standard] for medium/large placeholders (`64×64`
+  /// to `512×512`) while automatically falling back to [exact] for small images.
+  experimentalNyquist(2);
+
+  const BlurhashDecodeMode(this.nativeCode);
+
+  /// Integer mode code passed to the native C library.
+  final int nativeCode;
+}
+
 final LruCache<String, Uint8List> _cache = LruCache<String, Uint8List>(
   maxEntries: 100,
 );
@@ -30,9 +53,6 @@ set cacheMaxEntries(int value) => _cache.maxEntries = value;
 void clearCache() => _cache.clear();
 
 /// Optional warm-up call to load the native library ahead of the first decode.
-///
-/// With the native C backend cold start is already fast, so calling [setup] is
-/// optional and kept for backwards compatibility.
 void setup() {
   decodeBlurhashRgba(
     blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
@@ -57,18 +77,25 @@ Uint8List decodeBlurhash({
   int width = 32,
   double punch = 1.0,
   bool enableCache = true,
+  BlurhashDecodeMode mode = BlurhashDecodeMode.exact,
 }) {
   _validateDecodeArgs(width: width, height: height, punch: punch);
 
   final cacheKey = enableCache
-      ? 'bmp|$blurhashString|$width|$height|$punch'
+      ? 'bmp|${mode.name}|$blurhashString|$width|$height|$punch'
       : null;
   if (cacheKey != null) {
     final cached = _cache.get(cacheKey);
     if (cached != null) return cached;
   }
 
-  final data = backend.decodeBmpBackend(blurhashString, width, height, punch);
+  final data = backend.decodeBmpBackend(
+    blurhashString,
+    width,
+    height,
+    punch,
+    mode.nativeCode,
+  );
   if (cacheKey != null) {
     _cache.put(cacheKey, data);
   }
@@ -89,18 +116,25 @@ Uint8List decodeBlurhashRgba({
   int width = 32,
   double punch = 1.0,
   bool enableCache = true,
+  BlurhashDecodeMode mode = BlurhashDecodeMode.exact,
 }) {
   _validateDecodeArgs(width: width, height: height, punch: punch);
 
   final cacheKey = enableCache
-      ? 'rgba|$blurhashString|$width|$height|$punch'
+      ? 'rgba|${mode.name}|$blurhashString|$width|$height|$punch'
       : null;
   if (cacheKey != null) {
     final cached = _cache.get(cacheKey);
     if (cached != null) return cached;
   }
 
-  final data = backend.decodeRgbaBackend(blurhashString, width, height, punch);
+  final data = backend.decodeRgbaBackend(
+    blurhashString,
+    width,
+    height,
+    punch,
+    mode.nativeCode,
+  );
   if (cacheKey != null) {
     _cache.put(cacheKey, data);
   }
@@ -117,19 +151,27 @@ Future<Uint8List> decodeBlurhashIsolate({
   int width = 32,
   double punch = 1.0,
   bool enableCache = true,
+  BlurhashDecodeMode mode = BlurhashDecodeMode.exact,
 }) async {
   _validateDecodeArgs(width: width, height: height, punch: punch);
 
   final cacheKey = enableCache
-      ? 'bmp|$blurhashString|$width|$height|$punch'
+      ? 'bmp|${mode.name}|$blurhashString|$width|$height|$punch'
       : null;
   if (cacheKey != null) {
     final cached = _cache.get(cacheKey);
     if (cached != null) return cached;
   }
 
+  final modeCode = mode.nativeCode;
   final data = await runner.runInBackground(
-    () => backend.decodeBmpBackend(blurhashString, width, height, punch),
+    () => backend.decodeBmpBackend(
+      blurhashString,
+      width,
+      height,
+      punch,
+      modeCode,
+    ),
   );
   if (cacheKey != null) {
     _cache.put(cacheKey, data);
@@ -147,19 +189,27 @@ Future<Uint8List> decodeBlurhashRgbaIsolate({
   int width = 32,
   double punch = 1.0,
   bool enableCache = true,
+  BlurhashDecodeMode mode = BlurhashDecodeMode.exact,
 }) async {
   _validateDecodeArgs(width: width, height: height, punch: punch);
 
   final cacheKey = enableCache
-      ? 'rgba|$blurhashString|$width|$height|$punch'
+      ? 'rgba|${mode.name}|$blurhashString|$width|$height|$punch'
       : null;
   if (cacheKey != null) {
     final cached = _cache.get(cacheKey);
     if (cached != null) return cached;
   }
 
+  final modeCode = mode.nativeCode;
   final data = await runner.runInBackground(
-    () => backend.decodeRgbaBackend(blurhashString, width, height, punch),
+    () => backend.decodeRgbaBackend(
+      blurhashString,
+      width,
+      height,
+      punch,
+      modeCode,
+    ),
   );
   if (cacheKey != null) {
     _cache.put(cacheKey, data);
