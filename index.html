@@ -4,13 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>fast_blurhash — Speed of RAM</title>
-  <meta name="description" content="Interactive visual film explaining how fast_blurhash achieves 60x–379x faster BlurHash decoding than existing pub.dev packages." />
+  <meta name="description" content="Zero-dependency C99 SIMD BlurHash for Dart & Flutter. Scroll to see how fast it renders vs flutter_blurhash and blurhash_ffi." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="glow" id="ambientGlow" aria-hidden="true"></div>
+
   <header class="nav">
     <a href="#" class="logo">
       <span class="logo-dot" id="brandDot"></span>
@@ -18,47 +20,117 @@
       <span class="ver" id="wasmBadge">WASM SIMD128</span>
     </a>
     <div class="nav-right">
+      <a href="#race">Race</a>
       <a href="#app-demo">App Demo</a>
       <a href="#playground">Playground</a>
-      <a href="#choose">CPU vs GPU</a>
       <a href="#compare">Compare</a>
       <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev ↗</a>
       <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </header>
 
-  <!-- INTERACTIVE EXPLAINER VIDEO (ZERO SCROLL-JACKING — 100% NATIVE SCROLL) -->
-  <section class="film-section">
-    <div class="container">
-      <div class="film-hero-head">
-        <div class="scene-kicker" id="sceneKicker">01 / 05 · THE RACE</div>
-        <h1 class="scene-title" id="sceneTitle">BlurHash, at the speed of RAM.</h1>
-        <div class="scene-sub" id="sceneSub">128×128 decode · real Apple Silicon timing</div>
-      </div>
-
-      <div class="film-player">
-        <div class="film-viewport">
-          <canvas id="filmWebGL" width="640" height="360"></canvas>
-          <canvas id="filmCanvas" width="1200" height="620"></canvas>
-        </div>
-
-        <div class="player-bar">
-          <button class="play-btn" id="playBtn" aria-label="Play or pause interactive video">⏸</button>
-          <div class="chapters" id="chapterNav">
-            <button data-scene="0" class="active"><span>01</span> Race</button>
-            <button data-scene="1"><span>02</span> pub.dev</button>
-            <button data-scene="2"><span>03</span> SIMD</button>
-            <button data-scene="3"><span>04</span> Nyquist</button>
-            <button data-scene="4"><span>05</span> Physics Limit</button>
-          </div>
-          <div class="timeline" id="timelineTrack" title="Click to scrub"><div class="timeline-fill" id="timelineFill"></div></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- INTERACTIVE PLAYGROUND -->
   <main class="container">
+    <!-- MINIMAL HERO -->
+    <section class="hero">
+      <h1>BlurHash, at the speed of RAM.</h1>
+      <p class="hero-sub">Zero-dependency C99 SIMD for Android, iOS, Desktop &amp; Web.</p>
+      <div class="hero-actions">
+        <button class="cmd-pill" id="heroCopy">
+          <span>dart pub add fast_blurhash</span>
+          <em id="heroCopyState">Copy</em>
+        </button>
+      </div>
+      <div class="scroll-hint">Scroll to see it render ↓</div>
+    </section>
+
+    <!-- SCROLL BEAT 1: 3-WAY BLURHASH SCROLL RACE -->
+    <section id="race" class="section scroll-beat">
+      <div class="sec-head">
+        <h2>128×128 in diluted time</h2>
+        <span class="clock-pill" id="raceClock">0 µs</span>
+      </div>
+
+      <div class="race-grid">
+        <article class="race-card">
+          <div class="race-role">Most popular Dart</div>
+          <div class="race-canvas-wrap">
+            <canvas id="raceDart" width="240" height="160"></canvas>
+          </div>
+          <div class="race-meta">
+            <strong>flutter_blurhash</strong>
+            <span class="red" id="raceDartStat">0% · 2,983 µs</span>
+          </div>
+        </article>
+
+        <article class="race-card">
+          <div class="race-role">Most popular FFI</div>
+          <div class="race-canvas-wrap">
+            <canvas id="raceFfi" width="240" height="160"></canvas>
+          </div>
+          <div class="race-meta">
+            <strong>blurhash_ffi</strong>
+            <span class="amber" id="raceFfiStat">0% · 1,183 µs</span>
+          </div>
+        </article>
+
+        <article class="race-card race-ours">
+          <div class="race-role emerald">Ours · fast_blurhash</div>
+          <div class="race-canvas-wrap">
+            <canvas id="raceOurs" width="240" height="160"></canvas>
+          </div>
+          <div class="race-meta">
+            <strong>fast_blurhash</strong>
+            <span class="emerald" id="raceOursStat">DONE · 5.3 µs (563×)</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SCROLL BEAT 2: SIMD (8 PIXELS PER CYCLE) -->
+    <section id="simd-beat" class="section scroll-beat">
+      <div class="sec-head">
+        <h2>8 pixels per cycle</h2>
+        <span class="sec-sub blue">SIMD-Remez · 60× vs blurhash_ffi · ≤ 1 LSB</span>
+      </div>
+      <div class="beat-frame">
+        <canvas id="simdCanvas" width="820" height="230"></canvas>
+      </div>
+      <div class="beat-foot">
+        <span>Zero <code>malloc</code> · Zero <code>powf()</code> · Zero LUT stalls</span>
+        <span class="blue">NEON · SSE2 · WASM SIMD128</span>
+      </div>
+    </section>
+
+    <!-- SCROLL BEAT 3: NYQUIST SPECTRAL LATTICE -->
+    <section id="nyquist-beat" class="section scroll-beat">
+      <div class="sec-head">
+        <h2>Skip 99% of the math</h2>
+        <span class="sec-sub emerald">Nyquist Flag · 240 knots → 65,536 px</span>
+      </div>
+      <div class="beat-frame">
+        <canvas id="nyquistCanvas" width="820" height="320"></canvas>
+      </div>
+      <div class="beat-foot">
+        <span>Sample sparse spectral knots → integer SIMD fills the rest</span>
+        <span class="emerald">Up to 379× vs blurhash_ffi</span>
+      </div>
+    </section>
+
+    <!-- SCROLL BEAT 4: PHYSICS CEILING (RAM MEMCPY) -->
+    <section id="physics-beat" class="section scroll-beat">
+      <div class="sec-head">
+        <h2>You cannot beat RAM</h2>
+        <span class="sec-sub">256×256 (262 KB) · logarithmic scale</span>
+      </div>
+      <div class="beat-frame">
+        <canvas id="physicsCanvas" width="820" height="340"></canvas>
+      </div>
+      <div class="beat-foot">
+        <span>Within 4× of raw hardware <code>memcpy</code></span>
+        <span class="purple">Only 0-byte GPU shaders go lower (19 ns)</span>
+      </div>
+    </section>
+
     <!-- REAL-WORLD MOBILE FEED DEMO -->
     <section id="app-demo" class="section">
       <div class="sec-head">
@@ -123,7 +195,7 @@
               <div class="budget-limit" title="8.3 ms frame budget"></div>
               <div class="budget-fill" id="budgetFill"></div>
             </div>
-            <div class="budget-sub" id="budgetSub">All 18 placeholders decoded in 0.5% of 1 frame</div>
+            <div class="budget-sub" id="budgetSub">18 tiles decoded in 0.04 ms (0.5% of 1 frame @ 120Hz)</div>
           </div>
 
           <button class="reload-btn" id="phoneReloadBtn">↻ Reload feed</button>
@@ -131,6 +203,7 @@
       </div>
     </section>
 
+    <!-- INTERACTIVE WASM PLAYGROUND -->
     <section id="playground" class="section">
       <div class="sec-head">
         <h2>Try it live <span class="live-pill" id="liveEnginePill">WASM SIMD128 · 20 KB</span></h2>
@@ -141,7 +214,7 @@
         <canvas id="previewCanvas" width="256" height="160"></canvas>
         <canvas id="webglCanvas" width="256" height="160" class="hidden"></canvas>
         <canvas id="overlayCanvas" width="512" height="320"></canvas>
-        <div class="stage-tag" id="stageTag">SIMD · ≤ 1 LSB</div>
+        <div class="stage-tag" id="stageTag">WASM SIMD128 · ≤ 1 LSB</div>
       </div>
 
       <div class="dock">
@@ -163,7 +236,7 @@
       <div class="live-bench-out hidden" id="liveBenchOut"></div>
     </section>
 
-    <!-- VISUAL CPU vs GPU SIMULATOR (ZERO TEXT WALL) -->
+    <!-- VISUAL CPU vs GPU OSCILLOSCOPE -->
     <section id="choose" class="section">
       <div class="sec-head">
         <h2>CPU vs. GPU</h2>
@@ -178,13 +251,13 @@
         <canvas id="decisionCanvas" width="760" height="220"></canvas>
         <div class="vis-pick" id="decisionPick">
           <span class="pick-dot blue"></span>
-          <strong id="pickWinner">fast_blurhash · SIMD</strong>
-          <span class="pick-meta" id="pickMeta">Decode once → 0% per-frame GPU burn</span>
+          <strong id="pickWinner">fast_blurhash · SIMD (Default)</strong>
+          <span class="pick-meta" id="pickMeta">Decode once (0.04 ms) → 0% per-frame GPU burn</span>
         </div>
       </div>
     </section>
 
-    <!-- REAL PUB.DEV COMPARISON TABLE -->
+    <!-- REAL PUB.DEV COMPARISON -->
     <section id="compare" class="section">
       <div class="sec-head">
         <h2>vs. pub.dev</h2>
