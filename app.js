@@ -403,10 +403,10 @@ function drawSceneRace(ctx, localP, t) {
 function drawScenePubDev(ctx, localP) {
   const W = 1200;
   const rows = [
-    { pkg: 'flutter_blurhash', us: '2,983 µs', col: '#f87171', pct: 1.0, steps: ['Dart VM', 'O(W·H·n²)', 'pow() ×3/px'] },
-    { pkg: 'blurhash_ffi', us: '1,183 µs', col: '#fbbf24', pct: 0.44, steps: ['C FFI', 'malloc/free', 'powf() ×3/px'] },
-    { pkg: 'fast_blurhash v0.1', us: '71.5 µs', col: '#a1a1aa', pct: 0.14, steps: ['Separable C', 'sRGB LUT', '0-copy FFI'] },
-    { pkg: 'fast_blurhash v0.2', us: '5.3 µs', col: '#34d399', pct: 0.03, steps: ['NEON/SSE2', 'Remez Poly', 'Nyquist Lattice'] },
+    { pkg: 'blurhash_dart', us: '~3,000 µs', col: '#ef4444', pct: 1.0, steps: ['Pure Dart', 'package:image', 'pow() ×3/px'] },
+    { pkg: 'flutter_blurhash', us: '2,983 µs', col: '#f87171', pct: 0.96, steps: ['Pure Dart', 'O(W·H·n²)', 'pow() ×3/px'] },
+    { pkg: 'blurhash_ffi', us: '1,183 µs', col: '#fbbf24', pct: 0.44, steps: ['Ref C FFI', 'malloc/free', 'powf() ×3/px'] },
+    { pkg: 'fast_blurhash', us: '5.3 – 20 µs', col: '#34d399', pct: 0.03, steps: ['NEON/SSE2', 'Remez Poly', 'Nyquist Lattice'] },
   ];
 
   const left = 110, right = W - 110;
@@ -797,16 +797,14 @@ function runLiveBrowserBenchmark() {
     for (let i = 0; i < iters; i++) wasmEngine.decodeRgba(hash, w, h, 1.0, mode);
     return ((performance.now() - s) * 1000) / iters;
   };
-  const stdUs = benchWasm(0, 40);
   const simdUs = benchWasm(1, 80);
   const nyqUs = benchWasm(2, 160);
 
   out.innerHTML =
     `<span>Your CPU (256×256 live):</span>` +
     `<span>JS: <strong>${Math.round(jsUs)} µs</strong></span>` +
-    `<span>WASM Std: <strong>${Math.round(stdUs)} µs</strong></span>` +
-    `<span style="color:#38bdf8">WASM SIMD: <strong>${Math.round(simdUs)} µs</strong> (${(jsUs / simdUs).toFixed(1)}×)</span>` +
-    `<span style="color:#34d399">WASM Nyquist: <strong>${Math.round(nyqUs)} µs</strong> (${(jsUs / nyqUs).toFixed(1)}×)</span>`;
+    `<span style="color:#38bdf8">fast_blurhash SIMD: <strong>${Math.round(simdUs)} µs</strong> (${(jsUs / simdUs).toFixed(1)}×)</span>` +
+    `<span style="color:#34d399">fast_blurhash Nyquist: <strong>${Math.round(nyqUs)} µs</strong> (${(jsUs / nyqUs).toFixed(1)}×)</span>`;
 }
 
 /* ============================================================================
@@ -821,7 +819,6 @@ const PRESETS = [
 ];
 
 const MODE_STAT = {
-  standard: ['71.5 µs', '#a1a1aa'],
   simd: ['20.0 µs', '#38bdf8'],
   nyquist: ['5.3 µs', '#34d399'],
   gpu: ['19 ns', '#a78bfa'],
@@ -831,30 +828,26 @@ const CMP_DATA = {
   '32': [
     ['flutter_blurhash (Dart)', 193.1, '#ef4444'],
     ['blurhash_ffi (Ref C)', 77.5, '#fbbf24'],
-    ['fast_blurhash v0.1', 5.09, '#71717a'],
-    ['fast_blurhash v0.2 (SIMD)', 1.70, '#38bdf8'],
-    ['fast_blurhash v0.2 (Nyquist)', 1.66, '#34d399'],
+    ['fast_blurhash (SIMD)', 1.70, '#38bdf8'],
+    ['fast_blurhash (Nyquist)', 1.66, '#34d399'],
   ],
   '64': [
     ['flutter_blurhash (Dart)', 749.2, '#ef4444'],
     ['blurhash_ffi (Ref C)', 296.7, '#fbbf24'],
-    ['fast_blurhash v0.1', 18.64, '#71717a'],
-    ['fast_blurhash v0.2 (SIMD)', 5.51, '#38bdf8'],
-    ['fast_blurhash v0.2 (Nyquist)', 2.74, '#34d399'],
+    ['fast_blurhash (SIMD)', 5.51, '#38bdf8'],
+    ['fast_blurhash (Nyquist)', 2.74, '#34d399'],
   ],
   '128': [
     ['flutter_blurhash (Dart)', 2983.2, '#ef4444'],
     ['blurhash_ffi (Ref C)', 1183.2, '#fbbf24'],
-    ['fast_blurhash v0.1', 71.54, '#71717a'],
-    ['fast_blurhash v0.2 (SIMD)', 20.0, '#38bdf8'],
-    ['fast_blurhash v0.2 (Nyquist)', 5.30, '#34d399'],
+    ['fast_blurhash (SIMD)', 20.0, '#38bdf8'],
+    ['fast_blurhash (Nyquist)', 5.30, '#34d399'],
   ],
   '256': [
     ['flutter_blurhash (Dart)', 11949.3, '#ef4444'],
     ['blurhash_ffi (Ref C)', 4841.8, '#fbbf24'],
-    ['fast_blurhash v0.1', 292.1, '#71717a'],
-    ['fast_blurhash v0.2 (SIMD)', 80.8, '#38bdf8'],
-    ['fast_blurhash v0.2 (Nyquist)', 12.8, '#34d399'],
+    ['fast_blurhash (SIMD)', 80.8, '#38bdf8'],
+    ['fast_blurhash (Nyquist)', 12.8, '#34d399'],
   ],
 };
 
@@ -891,19 +884,16 @@ function updatePlayground() {
     previewCanvas.classList.remove('hidden');
     const engineTag = wasmEngine ? 'WASM' : 'JS';
     let px = ref;
-    if (pgState.mode === 'standard') {
-      px = wasmEngine ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 0) || ref : ref;
-      tag = `${engineTag} Standard · Exact`;
-    } else if (pgState.mode === 'simd' || pgState.mode === 'gpu') {
-      px = wasmEngine
-        ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 1) || decodeSeparable(parsed, w, h, remezSrgb)
-        : decodeSeparable(parsed, w, h, remezSrgb);
-      tag = `${engineTag} SIMD128 · ≤ 1 LSB`;
-    } else if (pgState.mode === 'nyquist') {
+    if (pgState.mode === 'nyquist') {
       px = wasmEngine
         ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 2) || decodeNyquist(parsed, w, h).pixels
         : decodeNyquist(parsed, w, h).pixels;
       tag = `${engineTag} Nyquist · ${lat.cw}×${lat.ch} knots`;
+    } else {
+      px = wasmEngine
+        ? wasmEngine.decodeRgba(pgState.hash, w, h, 1.0, 1) || decodeSeparable(parsed, w, h, remezSrgb)
+        : decodeSeparable(parsed, w, h, remezSrgb);
+      tag = `${engineTag} SIMD128 · ≤ 1 LSB`;
     }
     previewCanvas.width = w;
     previewCanvas.height = h;
