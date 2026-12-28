@@ -730,7 +730,135 @@ function renderFilm(ms) {
     filmCtx.restore();
   }
 
+  drawDecisionOscilloscope(t);
   requestAnimationFrame(renderFilm);
+}
+
+/* ============================================================================
+ * Visual CPU vs GPU Live Frame-Load Oscilloscope (Zero Text Wall)
+ * ========================================================================== */
+const SCENARIO_CFG = {
+  grid: {
+    winner: 'fast_blurhash · SIMD (Default)',
+    dot: 'blue',
+    meta: 'Decode once (0.04 ms) → 0% per-frame GPU burn',
+    cpuLabel: 'fast_blurhash (CPU FFI)',
+    cpuCol: '#38bdf8',
+    gpuLabel: 'GPU Fragment Shader',
+    gpuCol: '#f87171',
+    cpuNote: '1 spike → flat',
+    gpuNote: 're-runs DCT every frame',
+  },
+  hero: {
+    winner: 'fast_blurhash · Nyquist Flag',
+    dot: 'emerald',
+    meta: '12.8 µs once · or GPU Shader if 0 B RAM needed',
+    cpuLabel: 'fast_blurhash (Nyquist)',
+    cpuCol: '#34d399',
+    gpuLabel: 'GPU Compute (Metal/Vulkan)',
+    gpuCol: '#f87171',
+    cpuNote: '12.8 µs (4× memcpy)',
+    gpuNote: '225 µs sync wall',
+  },
+  anim: {
+    winner: 'GPU Fragment Shader',
+    dot: 'purple',
+    meta: '19 ns CPU/frame · zero texture re-uploads at 120Hz',
+    cpuLabel: 'CPU FFI (re-upload/frame)',
+    cpuCol: '#fbbf24',
+    gpuLabel: 'GPU Fragment Shader',
+    gpuCol: '#a78bfa',
+    cpuNote: 're-uploads every frame',
+    gpuNote: '19 ns uniform swap',
+  },
+};
+
+let activeScenario = 'grid';
+const decCanvas = document.getElementById('decisionCanvas');
+const decCtx = decCanvas ? decCanvas.getContext('2d') : null;
+
+function drawDecisionOscilloscope(t) {
+  if (!decCtx) return;
+  const W = decCanvas.width, H = decCanvas.height;
+  decCtx.clearRect(0, 0, W, H);
+
+  const cfg = SCENARIO_CFG[activeScenario];
+  const padL = 24, padR = 24, trackX = 215, trackW = W - trackX - padR;
+
+  // Frame ticks along bottom (F0 .. F10 @ 120Hz)
+  decCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+  decCtx.fillStyle = '#52525b';
+  decCtx.font = '500 10px "JetBrains Mono", monospace';
+  for (let f = 0; f <= 8; f++) {
+    const x = trackX + (f / 8) * trackW;
+    decCtx.beginPath(); decCtx.moveTo(x, 22); decCtx.lineTo(x, H - 24); decCtx.stroke();
+    decCtx.fillText(`F${f}`, x - 6, H - 8);
+  }
+
+  function drawLane(yMid, label, note, col, fn) {
+    decCtx.fillStyle = '#e4e4e7';
+    decCtx.font = '600 12px Inter, sans-serif';
+    decCtx.fillText(label, padL, yMid - 4);
+    decCtx.fillStyle = col;
+    decCtx.font = '500 11px "JetBrains Mono", monospace';
+    decCtx.fillText(note, padL, yMid + 14);
+
+    // Baseline
+    decCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+    decCtx.beginPath();
+    decCtx.moveTo(trackX, yMid + 22);
+    decCtx.lineTo(trackX + trackW, yMid + 22);
+    decCtx.stroke();
+
+    // Animated scrolling pulse waveform
+    decCtx.strokeStyle = col;
+    decCtx.lineWidth = 2.2;
+    decCtx.beginPath();
+    for (let px = 0; px <= trackW; px += 3) {
+      const u = px / trackW;
+      const amp = fn(u, t);
+      const y = yMid + 22 - amp * 44;
+      if (px === 0) decCtx.moveTo(trackX + px, y);
+      else decCtx.lineTo(trackX + px, y);
+    }
+    decCtx.stroke();
+    decCtx.lineWidth = 1;
+  }
+
+  // Waveform shapes per scenario (pure visual storytelling!)
+  const phase = (t * 0.55) % 1;
+  if (activeScenario === 'grid') {
+    // CPU: single tiny spike at F0, then flat 0%
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u) => {
+      const d = Math.abs(u - 0.03);
+      return d < 0.025 ? (1 - d / 0.025) * 0.25 : 0.03;
+    });
+    // GPU Shader: heavy red spike on EVERY single frame
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u, time) => {
+      const wave = ((u * 8 - time * 1.6) % 1 + 1) % 1;
+      return wave < 0.22 ? Math.sin((wave / 0.22) * Math.PI) * 0.92 : 0.08;
+    });
+  } else if (activeScenario === 'hero') {
+    // CPU Nyquist: tiny brief blip at F0
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u) => {
+      const d = Math.abs(u - 0.04);
+      return d < 0.03 ? (1 - d / 0.03) * 0.22 : 0.03;
+    });
+    // GPU Compute: giant wide red stall block across F0..F2
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u) => {
+      const d = Math.abs(u - 0.16);
+      return d < 0.14 ? Math.cos((d / 0.14) * Math.PI * 0.5) * 0.96 : 0.04;
+    });
+  } else {
+    // Anim: CPU re-uploads every frame (amber spikes), GPU Shader flat near 0 (purple)
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u, time) => {
+      const wave = ((u * 8 - time * 1.6) % 1 + 1) % 1;
+      return wave < 0.25 ? Math.sin((wave / 0.25) * Math.PI) * 0.82 : 0.08;
+    });
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u) => {
+      return 0.07 + Math.sin(u * 20 - phase * 6.28) * 0.02;
+    });
+  }
 }
 
 /* ============================================================================
@@ -1239,6 +1367,20 @@ function init() {
     });
   };
 
+  // CPU vs GPU interactive scenario selector
+  document.querySelectorAll('#scenarioTabs button').forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll('#scenarioTabs button').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      activeScenario = b.dataset.sc;
+      const cfg = SCENARIO_CFG[activeScenario];
+      document.getElementById('pickWinner').textContent = cfg.winner;
+      document.getElementById('pickMeta').textContent = cfg.meta;
+      const dot = document.querySelector('#decisionPick .pick-dot');
+      if (dot) dot.className = `pick-dot ${cfg.dot}`;
+    };
+  });
+
   // Phone app demo controls
   buildPhoneGrid();
   document.querySelectorAll('#phoneEngineTabs button').forEach((b) => {
@@ -1264,7 +1406,135 @@ function init() {
   renderCompareBars();
   triggerPhoneFeed(true);
   loadWasmEngine();
+  drawDecisionOscilloscope(t);
   requestAnimationFrame(renderFilm);
+}
+
+/* ============================================================================
+ * Visual CPU vs GPU Live Frame-Load Oscilloscope (Zero Text Wall)
+ * ========================================================================== */
+const SCENARIO_CFG = {
+  grid: {
+    winner: 'fast_blurhash · SIMD (Default)',
+    dot: 'blue',
+    meta: 'Decode once (0.04 ms) → 0% per-frame GPU burn',
+    cpuLabel: 'fast_blurhash (CPU FFI)',
+    cpuCol: '#38bdf8',
+    gpuLabel: 'GPU Fragment Shader',
+    gpuCol: '#f87171',
+    cpuNote: '1 spike → flat',
+    gpuNote: 're-runs DCT every frame',
+  },
+  hero: {
+    winner: 'fast_blurhash · Nyquist Flag',
+    dot: 'emerald',
+    meta: '12.8 µs once · or GPU Shader if 0 B RAM needed',
+    cpuLabel: 'fast_blurhash (Nyquist)',
+    cpuCol: '#34d399',
+    gpuLabel: 'GPU Compute (Metal/Vulkan)',
+    gpuCol: '#f87171',
+    cpuNote: '12.8 µs (4× memcpy)',
+    gpuNote: '225 µs sync wall',
+  },
+  anim: {
+    winner: 'GPU Fragment Shader',
+    dot: 'purple',
+    meta: '19 ns CPU/frame · zero texture re-uploads at 120Hz',
+    cpuLabel: 'CPU FFI (re-upload/frame)',
+    cpuCol: '#fbbf24',
+    gpuLabel: 'GPU Fragment Shader',
+    gpuCol: '#a78bfa',
+    cpuNote: 're-uploads every frame',
+    gpuNote: '19 ns uniform swap',
+  },
+};
+
+let activeScenario = 'grid';
+const decCanvas = document.getElementById('decisionCanvas');
+const decCtx = decCanvas ? decCanvas.getContext('2d') : null;
+
+function drawDecisionOscilloscope(t) {
+  if (!decCtx) return;
+  const W = decCanvas.width, H = decCanvas.height;
+  decCtx.clearRect(0, 0, W, H);
+
+  const cfg = SCENARIO_CFG[activeScenario];
+  const padL = 24, padR = 24, trackX = 215, trackW = W - trackX - padR;
+
+  // Frame ticks along bottom (F0 .. F10 @ 120Hz)
+  decCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+  decCtx.fillStyle = '#52525b';
+  decCtx.font = '500 10px "JetBrains Mono", monospace';
+  for (let f = 0; f <= 8; f++) {
+    const x = trackX + (f / 8) * trackW;
+    decCtx.beginPath(); decCtx.moveTo(x, 22); decCtx.lineTo(x, H - 24); decCtx.stroke();
+    decCtx.fillText(`F${f}`, x - 6, H - 8);
+  }
+
+  function drawLane(yMid, label, note, col, fn) {
+    decCtx.fillStyle = '#e4e4e7';
+    decCtx.font = '600 12px Inter, sans-serif';
+    decCtx.fillText(label, padL, yMid - 4);
+    decCtx.fillStyle = col;
+    decCtx.font = '500 11px "JetBrains Mono", monospace';
+    decCtx.fillText(note, padL, yMid + 14);
+
+    // Baseline
+    decCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+    decCtx.beginPath();
+    decCtx.moveTo(trackX, yMid + 22);
+    decCtx.lineTo(trackX + trackW, yMid + 22);
+    decCtx.stroke();
+
+    // Animated scrolling pulse waveform
+    decCtx.strokeStyle = col;
+    decCtx.lineWidth = 2.2;
+    decCtx.beginPath();
+    for (let px = 0; px <= trackW; px += 3) {
+      const u = px / trackW;
+      const amp = fn(u, t);
+      const y = yMid + 22 - amp * 44;
+      if (px === 0) decCtx.moveTo(trackX + px, y);
+      else decCtx.lineTo(trackX + px, y);
+    }
+    decCtx.stroke();
+    decCtx.lineWidth = 1;
+  }
+
+  // Waveform shapes per scenario (pure visual storytelling!)
+  const phase = (t * 0.55) % 1;
+  if (activeScenario === 'grid') {
+    // CPU: single tiny spike at F0, then flat 0%
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u) => {
+      const d = Math.abs(u - 0.03);
+      return d < 0.025 ? (1 - d / 0.025) * 0.25 : 0.03;
+    });
+    // GPU Shader: heavy red spike on EVERY single frame
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u, time) => {
+      const wave = ((u * 8 - time * 1.6) % 1 + 1) % 1;
+      return wave < 0.22 ? Math.sin((wave / 0.22) * Math.PI) * 0.92 : 0.08;
+    });
+  } else if (activeScenario === 'hero') {
+    // CPU Nyquist: tiny brief blip at F0
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u) => {
+      const d = Math.abs(u - 0.04);
+      return d < 0.03 ? (1 - d / 0.03) * 0.22 : 0.03;
+    });
+    // GPU Compute: giant wide red stall block across F0..F2
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u) => {
+      const d = Math.abs(u - 0.16);
+      return d < 0.14 ? Math.cos((d / 0.14) * Math.PI * 0.5) * 0.96 : 0.04;
+    });
+  } else {
+    // Anim: CPU re-uploads every frame (amber spikes), GPU Shader flat near 0 (purple)
+    drawLane(62, cfg.cpuLabel, cfg.cpuNote, cfg.cpuCol, (u, time) => {
+      const wave = ((u * 8 - time * 1.6) % 1 + 1) % 1;
+      return wave < 0.25 ? Math.sin((wave / 0.25) * Math.PI) * 0.82 : 0.08;
+    });
+    drawLane(148, cfg.gpuLabel, cfg.gpuNote, cfg.gpuCol, (u) => {
+      return 0.07 + Math.sin(u * 20 - phase * 6.28) * 0.02;
+    });
+  }
 }
 
 init();
