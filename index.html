@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>fast_blurhash — Zero-Dependency C SIMD & GPU BlurHash</title>
+  <meta name="description" content="Interactive visual demo of fast_blurhash decoding modes: SIMD-Remez, Nyquist-Adaptive Spectral Lattice, and GPU Fragment Shader." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-glow" id="ambientGlow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" id="brandDot"></span>
+        <span class="brand-name">fast_blurhash</span>
+        <span class="pill">Dart &amp; Flutter · C99 SIMD</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#playground">Playground</a>
+        <a href="#visuals">How it works</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a class="btn-ghost" href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev ↗</a>
+        <a class="btn-solid" href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- HERO + INTERACTIVE PLAYGROUND -->
+    <section id="playground" class="hero">
+      <div class="hero-head">
+        <h1>BlurHash at <span class="gradient-text">microsecond</span> speed.</h1>
+        <p class="subtitle">Zero-dependency C99 SIMD &amp; spectral decoding for Android, iOS, Desktop, and Web.</p>
+      </div>
+
+      <div class="playground-grid">
+        <!-- LEFT: LIVE VISUAL STAGE -->
+        <div class="stage-card">
+          <div class="stage-toolbar">
+            <div class="segmented" id="viewModeGroup" role="tablist">
+              <button class="seg-btn active" data-view="render">Output</button>
+              <button class="seg-btn" data-view="lattice">Nyquist Lattice</button>
+              <button class="seg-btn" data-view="diff">10× Error Diff</button>
+            </div>
+            <div class="stage-badges">
+              <span class="metric-chip" id="metricPsnr">PSNR —</span>
+              <span class="metric-chip" id="metricErr">Max —</span>
+            </div>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas id="previewCanvas" width="256" height="256"></canvas>
+            <canvas id="webglCanvas" width="256" height="256" class="hidden"></canvas>
+            <canvas id="overlayCanvas" width="512" height="512"></canvas>
+            <div class="stage-overlay-pill" id="stageCaption">SIMD-Remez · 256×256</div>
+          </div>
+
+          <div class="stage-footer">
+            <div class="presets-row" id="presetsRow" aria-label="BlurHash presets"></div>
+            <div class="hash-input-wrap">
+              <input id="hashInput" type="text" spellcheck="false" autocomplete="off" aria-label="BlurHash string" />
+              <span class="hash-meta" id="hashMeta">4×3</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: MODE SELECTOR & SLIDERS -->
+        <div class="controls-col">
+          <div class="mode-list" id="modeList">
+            <button class="mode-card" data-mode="standard">
+              <div class="mode-top">
+                <span class="mode-title">Standard</span>
+                <span class="mode-tag">1.0× · Scalar</span>
+              </div>
+              <div class="mode-sub">Separable C99 + LUT · 90 dB</div>
+              <div class="mode-bar"><span style="width: 100%; background: var(--muted-bar);"></span></div>
+            </button>
+
+            <button class="mode-card active" data-mode="simd">
+              <div class="mode-top">
+                <span class="mode-title">SIMD-Remez <span class="badge-default">Default</span></span>
+                <span class="mode-tag accent-blue">3.3× · ≤ 1 LSB</span>
+              </div>
+              <div class="mode-sub">8-px NEON/SSE2 + Remez sRGB · ~59 dB</div>
+              <div class="mode-bar"><span style="width: 30%; background: var(--accent-blue);"></span></div>
+            </button>
+
+            <button class="mode-card" data-mode="nyquist">
+              <div class="mode-top">
+                <span class="mode-title">Nyquist-Adaptive <span class="badge-exp">Flag</span></span>
+                <span class="mode-tag accent-emerald">up to 23×</span>
+              </div>
+              <div class="mode-sub">Coarse spectral lattice + integer SIMD</div>
+              <div class="mode-bar"><span style="width: 10%; background: var(--accent-emerald);"></span></div>
+            </button>
+
+            <button class="mode-card" data-mode="gpu">
+              <div class="mode-top">
+                <span class="mode-title">GPU Fragment Shader</span>
+                <span class="mode-tag accent-purple">19 ns CPU</span>
+              </div>
+              <div class="mode-sub">Live WebGL / Impeller · 0 B texture RAM</div>
+              <div class="mode-bar"><span style="width: 3%; background: var(--accent-purple);"></span></div>
+            </button>
+          </div>
+
+          <div class="sliders-card">
+            <label class="slider-row">
+              <span>Size</span>
+              <input id="sizeSlider" type="range" min="32" max="512" step="32" value="256" />
+              <strong id="sizeVal">256px</strong>
+            </label>
+            <label class="slider-row">
+              <span>Punch</span>
+              <input id="punchSlider" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+              <strong id="punchVal">1.0×</strong>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISUAL HOW IT WORKS (ANIMATED DIAGRAMS) -->
+    <section id="visuals" class="section">
+      <div class="section-head">
+        <h2>How each mode works</h2>
+        <span class="hint-text">Interactive diagrams · no math wall</span>
+      </div>
+
+      <div class="diagrams-grid">
+        <!-- DIAGRAM 1: SIMD-REMEZ -->
+        <article class="diagram-card">
+          <div class="diagram-head">
+            <span class="dot blue"></span>
+            <h3>SIMD-Remez</h3>
+            <span class="chip-sm">3.3× · ≤ 1 LSB</span>
+          </div>
+          <canvas id="diagSimd" width="380" height="200"></canvas>
+          <div class="diagram-legend">
+            <span><strong>Before:</strong> 1 px + LUT gather stall</span>
+            <span><strong>Now:</strong> 8 px parallel FMA + degree-4 Remez curve</span>
+          </div>
+        </article>
+
+        <!-- DIAGRAM 2: NYQUIST-ADAPTIVE -->
+        <article class="diagram-card">
+          <div class="diagram-head">
+            <span class="dot emerald"></span>
+            <h3>Nyquist-Adaptive</h3>
+            <span class="chip-sm" id="nyqDiagramBadge">5× Smooth</span>
+          </div>
+          <canvas id="diagNyquist" width="380" height="200"></canvas>
+          <div class="diagram-legend interactive-legend">
+            <span>Bandlimited wave → sample sparse knots → integer SIMD fill</span>
+            <button class="mini-toggle" id="toeToggle">Simulate dark clip</button>
+          </div>
+        </article>
+
+        <!-- DIAGRAM 3: GPU FRAGMENT SHADER -->
+        <article class="diagram-card">
+          <div class="diagram-head">
+            <span class="dot purple"></span>
+            <h3>GPU Fragment Shader</h3>
+            <span class="chip-sm">19 ns CPU</span>
+          </div>
+          <canvas id="diagGpu" width="380" height="200"></canvas>
+          <div class="diagram-legend">
+            <span><strong>Skip compute sync (182 µs):</strong> 28B hash → 12 floats → direct Metal/Vulkan draw</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- BENCHMARK EXPLORER -->
+    <section id="benchmarks" class="section">
+      <div class="section-head bench-head">
+        <div>
+          <h2>Measured hardware speed</h2>
+          <span class="hint-text">Lower is better · real device / Apple M3 Metal runs</span>
+        </div>
+        <div class="bench-controls">
+          <div class="segmented" id="platformGroup">
+            <button class="seg-btn active" data-platform="ios">iOS 18.5</button>
+            <button class="seg-btn" data-platform="android">Android arm64</button>
+            <button class="seg-btn" data-platform="m3">Apple M3 + Metal</button>
+          </div>
+          <div class="segmented" id="resGroup"></div>
+        </div>
+      </div>
+
+      <div class="bench-card">
+        <div class="bench-bars" id="benchBars"></div>
+        <div class="bench-footnotes" id="benchFootnotes"></div>
+      </div>
+    </section>
+
+    <!-- COMPACT CODE SNIPPET -->
+    <section class="section code-section">
+      <div class="code-card">
+        <div class="code-header">
+          <div class="segmented" id="codeTabs">
+            <button class="seg-btn active" data-code="exact">Exact (Default)</button>
+            <button class="seg-btn" data-code="nyquist">Nyquist Flag</button>
+            <button class="seg-btn" data-code="encode">Encode</button>
+          </div>
+          <button class="copy-btn" id="copyBtn">Copy</button>
+        </div>
+        <pre><code id="codeBlock"></code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>MIT License · Built by <a href="https://github.com/Rahiche" target="_blank" rel="noopener">Raouf Rahiche</a></span>
+    <div class="footer-links">
+      <a href="https://pub.dev/packages/fast_blurhash" target="_blank" rel="noopener">pub.dev</a>
+      <a href="https://github.com/Rahiche/fast_blurhash" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
