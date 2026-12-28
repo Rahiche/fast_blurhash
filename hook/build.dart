@@ -1,23 +1,26 @@
-import 'dart:io';
-
-import 'package:native_toolchain_rust/native_toolchain_rust.dart';
-import 'package:native_assets_cli/native_assets_cli.dart';
+import 'package:code_assets/code_assets.dart';
+import 'package:hooks/hooks.dart';
+import 'package:native_toolchain_c/native_toolchain_c.dart';
 
 void main(List<String> args) async {
-  try {
-    await build(args, (BuildConfig buildConfig, BuildOutput output) async {
-      final builder = RustBuilder(
-        // The ID of native assets consists of package name and crate name.
-        package: 'fast_blurhash',
-        cratePath: 'rust',
-        buildConfig: buildConfig,
-      );
-      await builder.run(output: output);
-    });
-  } catch (e) {
-    // FIXME(knopp): Figure out where to log the error
-    // https://github.com/flutter/flutter/issues/147544
-    stdout.writeln(e);
-    exit(1);
-  }
+  await build(args, (input, output) async {
+    if (!input.config.buildCodeAssets) {
+      return;
+    }
+
+    final targetOS = input.config.code.targetOS;
+    final needsLibm = targetOS == OS.linux || targetOS == OS.android;
+
+    final cbuilder = CBuilder.library(
+      name: 'fast_blurhash',
+      assetName: 'src/fast_blurhash_bindings.dart',
+      sources: ['src/fast_blurhash.c'],
+      includes: ['src'],
+      std: 'c99',
+      optimizationLevel: OptimizationLevel.o3,
+      libraries: [if (needsLibm) 'm'],
+    );
+
+    await cbuilder.run(input: input, output: output);
+  });
 }

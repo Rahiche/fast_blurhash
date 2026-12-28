@@ -1,29 +1,56 @@
-import 'dart:collection';
-import 'dart:ffi' as ffi;
 import 'dart:typed_data';
-import 'dart:isolate';
-import 'package:ffi/ffi.dart' as ffi_pacakge;
-import 'ffi_rust.dart' as ffi_rust;
 
-/// This function serves as a warm-up for the decodeBlurhash function.
-/// The initial call to decodeBlurhash can be slow, so this function should be called
-/// anywhere in the code before using decodeBlurhash to improve performance.
+import 'backend_pure.dart' if (dart.library.ffi) 'backend_ffi.dart' as backend;
+import 'isolate_runner_stub.dart'
+    if (dart.library.isolate) 'isolate_runner_io.dart'
+    as runner;
+import 'lru_cache.dart';
+
+/// Maximum allowed dimension (width or height) for decoded or encoded images.
+const int maxImageDimension = 16384;
+
+final LruCache<String, Uint8List> _cache = LruCache<String, Uint8List>(
+  maxEntries: 100,
+);
+
+/// Whether the native C FFI backend is active (`true` on mobile/desktop, `false` on Web).
+bool get isUsingNativeBackend => backend.isNativeBackend;
+
+/// Current number of cached decoded images.
+int get cacheSize => _cache.length;
+
+/// Maximum number of decoded images kept in the in-memory LRU cache.
+///
+/// Defaults to `100`. Setting this to `0` disables caching and clears existing entries.
+int get cacheMaxEntries => _cache.maxEntries;
+
+set cacheMaxEntries(int value) => _cache.maxEntries = value;
+
+/// Clears all entries from the in-memory decode cache.
+void clearCache() => _cache.clear();
+
+/// Optional warm-up call to load the native library ahead of the first decode.
+///
+/// With the native C backend cold start is already fast, so calling [setup] is
+/// optional and kept for backwards compatibility.
 void setup() {
-  // TODO: check if there is another way to warmup and avoid the cost of the first call
-  decodeBlurhash(
-    blurhashString: "THEC,t~qWGb=IUxI%ejEIBR~xuaf",
-    height: 1,
+  decodeBlurhashRgba(
+    blurhashString: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
     width: 1,
-    punch: 1,
+    height: 1,
+    punch: 1.0,
+    enableCache: false,
   );
 }
 
-/// Decodes a BlurHash string into image data.
-/// - `blurhashString`: The BlurHash string to decode.
-/// - `height`: Height of the resulting image.
-/// - `width`: Width of the resulting image.
-/// - `punch`: Contrast adjustment factor.
-/// - `enableCache`: Whether to enable caching (default: `true`).
+/// Decodes [blurhashString] into a 24-bit BMP image as [Uint8List].
+///
+/// The returned bytes can be passed directly to Flutter's `Image.memory` or
+/// `FadeInImage.memoryNetwork`. For maximum performance in Flutter without BMP
+/// container overhead, prefer [decodeBlurhashRgba] with `ui.ImageDescriptor.raw`.
+///
+/// Throws [ArgumentError] if [width], [height], or [punch] are invalid, and
+/// [FormatException] if [blurhashString] is not a valid BlurHash.
 Uint8List decodeBlurhash({
   required String blurhashString,
   int height = 32,
@@ -31,49 +58,59 @@ Uint8List decodeBlurhash({
   double punch = 1.0,
   bool enableCache = true,
 }) {
-  // Check if the result is already in the cache
-  final cacheKey = '$blurhashString-$height-$width-$punch';
-  if (enableCache) {
-    if (_cache.containsKey(cacheKey)) {
-      return _cache[cacheKey]!;
-    }
+  _validateDecodeArgs(width: width, height: height, punch: punch);
+
+  final cacheKey = enableCache
+      ? 'bmp|$blurhashString|$width|$height|$punch'
+      : null;
+  if (cacheKey != null) {
+    final cached = _cache.get(cacheKey);
+    if (cached != null) return cached;
   }
 
-  final blurhashLen = blurhashString.length;
-
-  // Allocate memory for the blurhash string
-  final blurhashPointer = ffi_pacakge.calloc<ffi.Uint8>(blurhashLen);
-  final blurhashBytes = blurhashPointer.asTypedList(blurhashLen);
-  for (int i = 0; i < blurhashLen; i++) {
-    blurhashBytes[i] = blurhashString.codeUnitAt(i);
+  final data = backend.decodeBmpBackend(blurhashString, width, height, punch);
+  if (cacheKey != null) {
+    _cache.put(cacheKey, data);
   }
-
-  try {
-    final result = ffi_rust.decodeBlurhash(
-      blurhashPointer,
-      blurhashLen,
-      width,
-      height,
-      punch,
-    );
-
-    final int length = result.len;
-    final ffi.Pointer<ffi.Uint8> dataPtr = result.ptr;
-    final Uint8List data = dataPtr.asTypedList(length);
-
-    // Cache the result
-    _cache[cacheKey] = data;
-
-    return data;
-  } catch (e) {
-    throw Exception('Failed to decode blurhash: $e');
-  } finally {
-    ffi_pacakge.calloc.free(blurhashPointer);
-  }
+  return data;
 }
 
-/// Runs the decodeBlurhash function in a separate isolate.
-/// Parameters are the same as decodeBlurhash.
+/// Decodes [blurhashString] into raw RGBA8 pixel bytes (`width * height * 4`).
+///
+/// This skips BMP encoding entirely and is ideal for Flutter's
+/// `ui.ImmutableBuffer.fromUint8List` + `ui.ImageDescriptor.raw` or
+/// `ui.decodeImageFromPixels`.
+///
+/// Throws [ArgumentError] if [width], [height], or [punch] are invalid, and
+/// [FormatException] if [blurhashString] is not a valid BlurHash.
+Uint8List decodeBlurhashRgba({
+  required String blurhashString,
+  int height = 32,
+  int width = 32,
+  double punch = 1.0,
+  bool enableCache = true,
+}) {
+  _validateDecodeArgs(width: width, height: height, punch: punch);
+
+  final cacheKey = enableCache
+      ? 'rgba|$blurhashString|$width|$height|$punch'
+      : null;
+  if (cacheKey != null) {
+    final cached = _cache.get(cacheKey);
+    if (cached != null) return cached;
+  }
+
+  final data = backend.decodeRgbaBackend(blurhashString, width, height, punch);
+  if (cacheKey != null) {
+    _cache.put(cacheKey, data);
+  }
+  return data;
+}
+
+/// Decodes [blurhashString] into a 24-bit BMP image on a background isolate
+/// (or microtask on Web).
+///
+/// Checks and populates the caller isolate's LRU cache when [enableCache] is `true`.
 Future<Uint8List> decodeBlurhashIsolate({
   required String blurhashString,
   int height = 32,
@@ -81,15 +118,167 @@ Future<Uint8List> decodeBlurhashIsolate({
   double punch = 1.0,
   bool enableCache = true,
 }) async {
-  return await Isolate.run(
-    () => decodeBlurhash(
-      blurhashString: blurhashString,
-      height: height,
-      width: width,
-      punch: punch,
-      enableCache: enableCache,
-    ),
+  _validateDecodeArgs(width: width, height: height, punch: punch);
+
+  final cacheKey = enableCache
+      ? 'bmp|$blurhashString|$width|$height|$punch'
+      : null;
+  if (cacheKey != null) {
+    final cached = _cache.get(cacheKey);
+    if (cached != null) return cached;
+  }
+
+  final data = await runner.runInBackground(
+    () => backend.decodeBmpBackend(blurhashString, width, height, punch),
+  );
+  if (cacheKey != null) {
+    _cache.put(cacheKey, data);
+  }
+  return data;
+}
+
+/// Decodes [blurhashString] into raw RGBA8 pixel bytes on a background isolate
+/// (or microtask on Web).
+///
+/// Checks and populates the caller isolate's LRU cache when [enableCache] is `true`.
+Future<Uint8List> decodeBlurhashRgbaIsolate({
+  required String blurhashString,
+  int height = 32,
+  int width = 32,
+  double punch = 1.0,
+  bool enableCache = true,
+}) async {
+  _validateDecodeArgs(width: width, height: height, punch: punch);
+
+  final cacheKey = enableCache
+      ? 'rgba|$blurhashString|$width|$height|$punch'
+      : null;
+  if (cacheKey != null) {
+    final cached = _cache.get(cacheKey);
+    if (cached != null) return cached;
+  }
+
+  final data = await runner.runInBackground(
+    () => backend.decodeRgbaBackend(blurhashString, width, height, punch),
+  );
+  if (cacheKey != null) {
+    _cache.put(cacheKey, data);
+  }
+  return data;
+}
+
+/// Encodes raw RGBA8 pixel bytes into a BlurHash string.
+///
+/// [rgba] must contain at least `width * height * 4` bytes in RGBA8888 order.
+/// [componentX] and [componentY] must each be between `1` and `9` (inclusive).
+String encodeBlurhash({
+  required Uint8List rgba,
+  required int width,
+  required int height,
+  int componentX = 4,
+  int componentY = 3,
+}) {
+  _validateEncodeArgs(
+    rgba: rgba,
+    width: width,
+    height: height,
+    componentX: componentX,
+    componentY: componentY,
+  );
+  return backend.encodeRgbaBackend(rgba, width, height, componentX, componentY);
+}
+
+/// Encodes raw RGBA8 pixel bytes into a BlurHash string on a background isolate
+/// (or microtask on Web).
+Future<String> encodeBlurhashIsolate({
+  required Uint8List rgba,
+  required int width,
+  required int height,
+  int componentX = 4,
+  int componentY = 3,
+}) async {
+  _validateEncodeArgs(
+    rgba: rgba,
+    width: width,
+    height: height,
+    componentX: componentX,
+    componentY: componentY,
+  );
+  return runner.runInBackground(
+    () =>
+        backend.encodeRgbaBackend(rgba, width, height, componentX, componentY),
   );
 }
 
-final Map<String, Uint8List> _cache = HashMap();
+void _validateDecodeArgs({
+  required int width,
+  required int height,
+  required double punch,
+}) {
+  if (width <= 0 || width > maxImageDimension) {
+    throw ArgumentError.value(
+      width,
+      'width',
+      'Must be between 1 and $maxImageDimension.',
+    );
+  }
+  if (height <= 0 || height > maxImageDimension) {
+    throw ArgumentError.value(
+      height,
+      'height',
+      'Must be between 1 and $maxImageDimension.',
+    );
+  }
+  if (!punch.isFinite || punch <= 0.0) {
+    throw ArgumentError.value(
+      punch,
+      'punch',
+      'Must be a finite positive number.',
+    );
+  }
+}
+
+void _validateEncodeArgs({
+  required Uint8List rgba,
+  required int width,
+  required int height,
+  required int componentX,
+  required int componentY,
+}) {
+  if (width <= 0 || width > maxImageDimension) {
+    throw ArgumentError.value(
+      width,
+      'width',
+      'Must be between 1 and $maxImageDimension.',
+    );
+  }
+  if (height <= 0 || height > maxImageDimension) {
+    throw ArgumentError.value(
+      height,
+      'height',
+      'Must be between 1 and $maxImageDimension.',
+    );
+  }
+  if (componentX < 1 || componentX > 9) {
+    throw ArgumentError.value(
+      componentX,
+      'componentX',
+      'Must be between 1 and 9.',
+    );
+  }
+  if (componentY < 1 || componentY > 9) {
+    throw ArgumentError.value(
+      componentY,
+      'componentY',
+      'Must be between 1 and 9.',
+    );
+  }
+  final requiredBytes = width * height * 4;
+  if (rgba.length < requiredBytes) {
+    throw ArgumentError.value(
+      rgba.length,
+      'rgba.length',
+      'Expected at least $requiredBytes bytes for ${width}x$height RGBA8.',
+    );
+  }
+}

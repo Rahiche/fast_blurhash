@@ -15,6 +15,7 @@ class MainApp extends StatefulWidget {
   @override
   State<MainApp> createState() => _MainAppState();
 }
+
 class _MainAppState extends State<MainApp> {
   Uint8List? imageBytes;
   List<Duration> _durationsRust = [];
@@ -30,13 +31,17 @@ class _MainAppState extends State<MainApp> {
   double _iterations = 500;
 
   void updateStats(List<Duration> durations, bool isRust) {
-    int totalMicroseconds =
-        durations.fold(0, (sum, duration) => sum + duration.inMicroseconds);
+    int totalMicroseconds = durations.fold(
+      0,
+      (sum, duration) => sum + duration.inMicroseconds,
+    );
     double avgMicroseconds = totalMicroseconds / durations.length;
-    int bestMicroseconds =
-        durations.map((e) => e.inMicroseconds).reduce((a, b) => a < b ? a : b);
-    int worstMicroseconds =
-        durations.map((e) => e.inMicroseconds).reduce((a, b) => a > b ? a : b);
+    int bestMicroseconds = durations
+        .map((e) => e.inMicroseconds)
+        .reduce((a, b) => a < b ? a : b);
+    int worstMicroseconds = durations
+        .map((e) => e.inMicroseconds)
+        .reduce((a, b) => a > b ? a : b);
 
     setState(() {
       if (isRust) {
@@ -79,7 +84,7 @@ class _MainAppState extends State<MainApp> {
 
                       for (int i = 0; i < _iterations.toInt(); i++) {
                         final hash =
-                            hashes[Random.secure().nextInt(hashes.length - 1)];
+                            hashes[Random.secure().nextInt(hashes.length)];
                         await Future.delayed(const Duration(milliseconds: 100));
                         final stopwatch = Stopwatch()..start();
 
@@ -112,7 +117,7 @@ class _MainAppState extends State<MainApp> {
 
                       for (int i = 0; i < _iterations.toInt(); i++) {
                         final hash =
-                            hashes[Random.secure().nextInt(hashes.length - 1)];
+                            hashes[Random.secure().nextInt(hashes.length)];
 
                         await Future.delayed(const Duration(milliseconds: 100));
                         final stopwatch = Stopwatch()..start();
@@ -189,7 +194,10 @@ class _MainAppState extends State<MainApp> {
                       children: [
                         const Text(
                           "RUST Benchmark",
-                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         Text("Average Time: $avgTimeRust µs"),
                         Text("Best Time: $bestTimeRust µs"),
@@ -200,7 +208,8 @@ class _MainAppState extends State<MainApp> {
                             itemBuilder: (BuildContext context, int index) {
                               return ListTile(
                                 title: Text(
-                                  _durationsRust[index].inMicroseconds.toString(),
+                                  _durationsRust[index].inMicroseconds
+                                      .toString(),
                                   style: const TextStyle(color: Colors.black),
                                 ),
                               );
@@ -215,7 +224,10 @@ class _MainAppState extends State<MainApp> {
                       children: [
                         const Text(
                           "DART Benchmark",
-                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         Text("Average Time: $avgTimeDart µs"),
                         Text("Best Time: $bestTimeDart µs"),
@@ -226,7 +238,8 @@ class _MainAppState extends State<MainApp> {
                             itemBuilder: (BuildContext context, int index) {
                               return ListTile(
                                 title: Text(
-                                  _durationsDart[index].inMicroseconds.toString(),
+                                  _durationsDart[index].inMicroseconds
+                                      .toString(),
                                   style: const TextStyle(color: Colors.black),
                                 ),
                               );

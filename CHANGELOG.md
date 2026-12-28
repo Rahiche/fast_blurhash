@@ -1,3 +1,15 @@
+## 0.1.0
+
+* **Switched native backend to zero-dependency C (`native_toolchain_c`)**: compiles automatically with the system C compiler (Clang/GCC/MSVC) via stable Dart Build Hooks (`hooks` + `code_assets`) — no Rust toolchain or `--enable-native-assets` flag required.
+* **Fixed native memory leak**: replaced `std::mem::forget` native heap allocations with zero-copy Dart-owned buffers passed directly to leaf FFI calls (`Uint8List.address`).
+* **Removed debug `println!` and timer calls** from native code.
+* **Added raw RGBA8 decoding** (`decodeBlurhashRgba` and `decodeBlurhashRgbaIsolate`) for zero-encoding Flutter pipelines (`ui.ImageDescriptor.raw` / `ui.decodeImageFromPixels`).
+* **Added BlurHash encoding** (`encodeBlurhash` and `encodeBlurhashIsolate`).
+* **Added Web support**: automatic conditional fallback to an optimized separable pure-Dart implementation on Web (6/6 platforms).
+* **Replaced unbounded cache with bounded LRU cache**: fixes `enableCache: false` still inserting into cache, checks/populates caller cache around isolate calls, and exposes `cacheMaxEntries`, `cacheSize`, and `clearCache()`.
+* **Added strict input validation and typed exceptions** (`ArgumentError` and `FormatException`).
+* **Cleaned up dependencies & CI**: removed unused `ffigen`/`cli_config` runtime dependencies, upgraded to stable Dart `^3.10.0`, fixed tests, and added multi-OS GitHub Actions CI.
+
 ## 0.0.1-dev.7
 
 * Restart pana 
